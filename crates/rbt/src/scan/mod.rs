@@ -37,9 +37,7 @@ impl ScanFileOrder {
         match s.trim().to_ascii_lowercase().as_str() {
             "" | "path" | "name" | "lex" | "lexicographic" => Ok(Self::Path),
             "mtime" | "modified" | "time" => Ok(Self::Mtime),
-            other => bail!(
-                "E_RBT_SCAN_ORDER: unknown scan_order '{other}'. Expected path|mtime"
-            ),
+            other => bail!("E_RBT_SCAN_ORDER: unknown scan_order '{other}'. Expected path|mtime"),
         }
     }
 
@@ -80,6 +78,8 @@ pub struct ScanRequest {
     pub file_order: ScanFileOrder,
     /// Named host adapter (`frontmatter.adapter`) — process registry (A10.12).
     pub custom_adapter: Option<String>,
+    /// Engine-owned adapters for this scan (ADR-011). Overrides process-global when set.
+    pub host_registry: Option<crate::scan::adapter::AdapterRegistry>,
     /// Named roots for `$name` expansion in `scan_path` (from project config).
     pub roots: HashMap<String, String>,
     /// Max bytes for one opaque protobuf file (from `scan.protobuf_max_payload_bytes`).
@@ -133,15 +133,8 @@ impl ScanRequest {
             .as_ref()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        // Named host adapters must be registered; fail early for clear diagnostics.
-        if let Some(ref name) = custom_adapter {
-            adapter::adapter_for_name(name).with_context(|| {
-                format!(
-                    "E_RBT_SOURCE_FORMAT: frontmatter.adapter='{name}' is not registered \
-                     (call rbt::register_named_adapter before run)"
-                )
-            })?;
-        }
+        // Named adapters are resolved at scan time (process registry or
+        // `host_registry` attached by the engine). Fail closed in resolve_for_request.
         Ok(Self {
             project_dir: project_dir.as_ref().to_path_buf(),
             scan_path,
@@ -157,6 +150,7 @@ impl ScanRequest {
             inject_source_mtime: fm.inject_source_mtime.unwrap_or(false),
             file_order,
             custom_adapter,
+            host_registry: None,
             roots,
             protobuf_max_payload_bytes: scan_cfg.protobuf_max_payload_bytes,
             allow_empty: matches!(
@@ -331,10 +325,7 @@ impl LakeScanner {
                 let file_batches = self
                     .read_enriched(file_path, &root, req, ingest_seq as i64)
                     .with_context(|| {
-                        format!(
-                            "E_RBT_BRONZE_SPILL: read {} for spill",
-                            file_path.display()
-                        )
+                        format!("E_RBT_BRONZE_SPILL: read {} for spill", file_path.display())
                     })?;
                 for batch in file_batches {
                     if batch.num_rows() == 0 && batch.num_columns() == 0 {
@@ -343,10 +334,7 @@ impl LakeScanner {
                     if writer.is_none() {
                         schema = Some(batch.schema());
                         let file = File::create(&partial).with_context(|| {
-                            format!(
-                                "E_RBT_BRONZE_SPILL: create partial {}",
-                                partial.display()
-                            )
+                            format!("E_RBT_BRONZE_SPILL: create partial {}", partial.display())
                         })?;
                         let buf = BufWriter::with_capacity(8 * 1024 * 1024, file);
                         writer = Some(
@@ -558,7 +546,11 @@ fn extension_matches_request(req: &ScanRequest, ext: &str) -> bool {
     }
 }
 
-fn collect_files_for_request(path: &Path, req: &ScanRequest, files: &mut Vec<PathBuf>) -> Result<()> {
+fn collect_files_for_request(
+    path: &Path,
+    req: &ScanRequest,
+    files: &mut Vec<PathBuf>,
+) -> Result<()> {
     if path.is_file() {
         // Explicit single-file scan_path: always include.
         files.push(path.to_path_buf());
@@ -628,7 +620,12 @@ fn inject_i64_column(batch: RecordBatch, name: &str, value: i64) -> Result<Recor
     use arrow::array::Int64Array;
     let n = batch.num_rows();
     let col: ArrayRef = Arc::new(Int64Array::from(vec![value; n]));
-    let mut fields: Vec<Field> = batch.schema().fields().iter().map(|f| f.as_ref().clone()).collect();
+    let mut fields: Vec<Field> = batch
+        .schema()
+        .fields()
+        .iter()
+        .map(|f| f.as_ref().clone())
+        .collect();
     let mut columns: Vec<ArrayRef> = batch.columns().to_vec();
     if let Some(idx) = fields.iter().position(|f| f.name() == name) {
         fields[idx] = Field::new(name, DataType::Int64, false);
@@ -845,8 +842,7 @@ fn path_matches_require_partitions(
         if allowed.len() <= 8 {
             return allowed.iter().any(|a| a == pv);
         }
-        let set: std::collections::HashSet<&str> =
-            allowed.iter().map(String::as_str).collect();
+        let set: std::collections::HashSet<&str> = allowed.iter().map(String::as_str).collect();
         set.contains(pv.as_str())
     })
 }
@@ -1221,7 +1217,9 @@ name = "toml_b"
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         for (entity, n) in [("a.com", 1usize), ("b.com", 2), ("c.com", 3)] {
-            let dir = root.join(format!("entity={entity}")).join("report_date=2026-08-07");
+            let dir = root
+                .join(format!("entity={entity}"))
+                .join("report_date=2026-08-07");
             std::fs::create_dir_all(&dir)?;
             let path = dir.join("works.jsonl");
             let mut body = String::new();
@@ -1244,7 +1242,11 @@ name = "toml_b"
             .with_var_multi("entity", ["a.com", "b.com"])?
             .with_var("report_date", "2026-08-07");
         let fm_eff = try_apply_scope_to_frontmatter(&fm, &scope)?;
-        assert!(fm_eff.require_partitions_in.as_ref().unwrap().contains_key("entity"));
+        assert!(fm_eff
+            .require_partitions_in
+            .as_ref()
+            .unwrap()
+            .contains_key("entity"));
         let req = ScanRequest::from_frontmatter(root, &fm_eff)?;
         let scanner = LakeScanner::from_request(&req);
         let batches = scanner.scan(&req).await?;
@@ -1366,12 +1368,8 @@ k = "b"
             protobuf_max_payload_bytes: 16,
             ..Default::default()
         };
-        let req = ScanRequest::from_frontmatter_with_config(
-            temp.path(),
-            &fm,
-            HashMap::new(),
-            &scan_cfg,
-        )?;
+        let req =
+            ScanRequest::from_frontmatter_with_config(temp.path(), &fm, HashMap::new(), &scan_cfg)?;
         let scanner = LakeScanner::from_request(&req);
         let err = scanner.scan(&req).await.unwrap_err();
         // anyhow chains: outer "Failed reading bronze file …" + inner E_RBT_PROTOBUF_TOO_LARGE

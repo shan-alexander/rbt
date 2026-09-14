@@ -73,12 +73,8 @@ fn path_to_warehouse_uri(path: &Path) -> Result<String> {
             .context("E_RBT_ICEBERG_CATALOG: cwd")?
             .join(path)
     };
-    std::fs::create_dir_all(&abs).with_context(|| {
-        format!(
-            "E_RBT_ICEBERG_CATALOG: mkdir warehouse {}",
-            abs.display()
-        )
-    })?;
+    std::fs::create_dir_all(&abs)
+        .with_context(|| format!("E_RBT_ICEBERG_CATALOG: mkdir warehouse {}", abs.display()))?;
     // MemoryCatalog accepts plain paths or file:// URIs.
     Ok(abs
         .canonicalize()
@@ -128,7 +124,10 @@ pub async fn write_iceberg_catalog_batches(
     cat_opts: &IcebergCatalogOptions,
 ) -> Result<IcebergCatalogWriteStats> {
     if batches.is_empty() {
-        bail!("E_RBT_ICEBERG_CATALOG: empty batches for {}", table_root.display());
+        bail!(
+            "E_RBT_ICEBERG_CATALOG: empty batches for {}",
+            table_root.display()
+        );
     }
     let schema = batches[0].schema();
     for (i, b) in batches.iter().enumerate().skip(1) {
@@ -187,7 +186,10 @@ pub async fn write_iceberg_catalog_stream(
             .create_namespace(&ns, HashMap::new())
             .await
             .map_err(|e| {
-                anyhow::anyhow!("E_RBT_ICEBERG_CATALOG: create_namespace '{}': {e}", cat_opts.namespace)
+                anyhow::anyhow!(
+                    "E_RBT_ICEBERG_CATALOG: create_namespace '{}': {e}",
+                    cat_opts.namespace
+                )
             })?;
     }
 
@@ -217,11 +219,8 @@ pub async fn write_iceberg_catalog_stream(
 
     let location_generator = DefaultLocationGenerator::new(table.metadata())
         .map_err(|e| anyhow::anyhow!("E_RBT_ICEBERG_CATALOG: location generator: {e}"))?;
-    let file_name_generator = DefaultFileNameGenerator::new(
-        "rbt".to_string(),
-        None,
-        DataFileFormat::Parquet,
-    );
+    let file_name_generator =
+        DefaultFileNameGenerator::new("rbt".to_string(), None, DataFileFormat::Parquet);
     let parquet_writer_builder = ParquetWriterBuilder::new(
         WriterProperties::builder()
             .set_max_row_group_row_count(Some(write_opts.max_row_group_rows.max(1)))
@@ -245,9 +244,8 @@ pub async fn write_iceberg_catalog_stream(
     let target_schema = Arc::new(target_arrow);
 
     while let Some(item) = stream.next().await {
-        let batch = item.map_err(|e| {
-            anyhow::anyhow!("E_RBT_ICEBERG_CATALOG: stream error: {e}")
-        })?;
+        let batch =
+            item.map_err(|e| anyhow::anyhow!("E_RBT_ICEBERG_CATALOG: stream error: {e}"))?;
         if !runner.is_empty() {
             runner
                 .observe_batch(&batch)
@@ -293,10 +291,7 @@ pub async fn write_iceberg_catalog_stream(
         .map_err(|e| anyhow::anyhow!("E_RBT_ICEBERG_CATALOG: commit snapshot: {e}"))?;
 
     let snapshot_id = table.metadata().current_snapshot().map(|s| s.snapshot_id());
-    let meta_loc = table
-        .metadata_location()
-        .unwrap_or("unknown")
-        .to_string();
+    let meta_loc = table.metadata_location().unwrap_or("unknown").to_string();
 
     tracing::info!(
         "Iceberg catalog table committed: {} ({} rows, {} data files, snapshot={:?}, meta={}, data={})",
@@ -335,9 +330,7 @@ pub async fn write_iceberg_catalog_stream(
 }
 
 fn strip_file_uri(path: &str) -> String {
-    path.strip_prefix("file://")
-        .unwrap_or(path)
-        .to_string()
+    path.strip_prefix("file://").unwrap_or(path).to_string()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -387,9 +380,10 @@ async fn write_iceberg_catalog_inner(
             })?;
     }
     if catalog.table_exists(&ident).await.unwrap_or(false) {
-        catalog.drop_table(&ident).await.map_err(|e| {
-            anyhow::anyhow!("E_RBT_ICEBERG_CATALOG: drop_table {ident}: {e}")
-        })?;
+        catalog
+            .drop_table(&ident)
+            .await
+            .map_err(|e| anyhow::anyhow!("E_RBT_ICEBERG_CATALOG: drop_table {ident}: {e}"))?;
     }
 
     let iceberg_schema = arrow_schema_to_schema_auto_assign_ids(arrow_schema)
@@ -455,10 +449,7 @@ async fn write_iceberg_catalog_inner(
         .map_err(|e| anyhow::anyhow!("E_RBT_ICEBERG_CATALOG: commit: {e}"))?;
 
     let snapshot_id = table.metadata().current_snapshot().map(|s| s.snapshot_id());
-    let meta_loc = table
-        .metadata_location()
-        .unwrap_or("unknown")
-        .to_string();
+    let meta_loc = table.metadata_location().unwrap_or("unknown").to_string();
 
     // Proof gate: load table back and confirm snapshot (same catalog process).
     let reloaded = catalog
@@ -512,25 +503,19 @@ async fn write_iceberg_catalog_inner(
 }
 
 /// Best-effort align batch columns to Iceberg arrow schema (names + types).
-fn align_batch_to_schema(
-    batch: RecordBatch,
-    target: &Arc<ArrowSchema>,
-) -> Result<RecordBatch> {
+fn align_batch_to_schema(batch: RecordBatch, target: &Arc<ArrowSchema>) -> Result<RecordBatch> {
     if batch.schema().as_ref() == target.as_ref() {
         return Ok(batch);
     }
     // Rebuild by name order from target.
     let mut cols = Vec::with_capacity(target.fields().len());
     for field in target.fields() {
-        let idx = batch
-            .schema()
-            .index_of(field.name())
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "E_RBT_ICEBERG_CATALOG: batch missing column '{}' required by Iceberg schema",
-                    field.name()
-                )
-            })?;
+        let idx = batch.schema().index_of(field.name()).map_err(|_| {
+            anyhow::anyhow!(
+                "E_RBT_ICEBERG_CATALOG: batch missing column '{}' required by Iceberg schema",
+                field.name()
+            )
+        })?;
         cols.push(batch.column(idx).clone());
     }
     RecordBatch::try_new(target.clone(), cols)
@@ -550,7 +535,10 @@ pub async fn verify_iceberg_catalog_table(
     use iceberg::table::StaticTable;
 
     let file_io = FileIO::new_with_fs();
-    let ident = TableIdent::new(NamespaceIdent::new(namespace.to_string()), table_name.into());
+    let ident = TableIdent::new(
+        NamespaceIdent::new(namespace.to_string()),
+        table_name.into(),
+    );
     let table = StaticTable::from_metadata_file(metadata_location, ident, file_io)
         .await
         .map_err(|e| {
@@ -574,9 +562,7 @@ pub async fn verify_iceberg_catalog_table(
         .map_err(|e| anyhow::anyhow!("E_RBT_ICEBERG_CATALOG: collect scan: {e}"))?;
     let rows: usize = batches.iter().map(|b| b.num_rows()).sum();
     if rows < expect_min_rows {
-        bail!(
-            "E_RBT_ICEBERG_CATALOG: verify row count {rows} < expected {expect_min_rows}"
-        );
+        bail!("E_RBT_ICEBERG_CATALOG: verify row count {rows} < expected {expect_min_rows}");
     }
     Ok(rows)
 }
@@ -612,17 +598,17 @@ mod tests {
             namespace: "rbt".into(),
             warehouse: Some(temp.path().join("warehouse")),
         };
-        let stats = write_iceberg_catalog_batches(std::slice::from_ref(&batch), &table_root, &opts)
-            .await?;
+        let stats =
+            write_iceberg_catalog_batches(std::slice::from_ref(&batch), &table_root, &opts).await?;
         assert_eq!(stats.rows, 3);
         assert!(stats.snapshot_id.is_some());
         assert!(stats.data_files >= 1);
         // Durable FS proof: metadata + data on disk, StaticTable scan matches.
-        let meta = stats.metadata_location.strip_prefix("file://").unwrap_or(&stats.metadata_location);
-        assert!(
-            Path::new(meta).exists(),
-            "metadata missing on disk: {meta}"
-        );
+        let meta = stats
+            .metadata_location
+            .strip_prefix("file://")
+            .unwrap_or(&stats.metadata_location);
+        assert!(Path::new(meta).exists(), "metadata missing on disk: {meta}");
         let rows = verify_iceberg_catalog_table(meta, "rbt", "dim_demo", 3).await?;
         assert_eq!(rows, 3);
 

@@ -63,10 +63,19 @@ pub trait NamedBronzeAdapter: Send + Sync {
 /// Process-level + testable host adapter map (A10.12).
 ///
 /// Builtins always remain available as fallback for formats without an override.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct AdapterRegistry {
     overrides: HashMap<SourceFormat, Arc<dyn BronzeAdapter>>,
     named: HashMap<String, Arc<dyn NamedBronzeAdapter>>,
+}
+
+impl std::fmt::Debug for AdapterRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AdapterRegistry")
+            .field("overrides", &self.overrides.len())
+            .field("named", &self.named.keys().cloned().collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 impl AdapterRegistry {
@@ -103,9 +112,7 @@ impl AdapterRegistry {
             );
         }
         if self.named.contains_key(&key) {
-            bail!(
-                "E_RBT_ADAPTER_DUP: named adapter '{key}' already registered"
-            );
+            bail!("E_RBT_ADAPTER_DUP: named adapter '{key}' already registered");
         }
         self.named.insert(key, adapter);
         Ok(())
@@ -124,7 +131,7 @@ impl AdapterRegistry {
         self.named.contains_key(&normalize_adapter_name(name))
     }
 
-    fn resolve_format(&self, format: SourceFormat) -> Result<ResolvedAdapter> {
+    pub fn resolve_format(&self, format: SourceFormat) -> Result<ResolvedAdapter> {
         if let Some(a) = self.overrides.get(&format) {
             return Ok(ResolvedAdapter::Host(a.clone()));
         }
@@ -146,7 +153,7 @@ impl AdapterRegistry {
         )
     }
 
-    fn resolve_named(&self, name: &str) -> Result<ResolvedAdapter> {
+    pub fn resolve_named(&self, name: &str) -> Result<ResolvedAdapter> {
         let key = normalize_adapter_name(name);
         if let Some(a) = self.named.get(&key) {
             return Ok(ResolvedAdapter::Named(a.clone()));
@@ -253,9 +260,21 @@ pub fn adapter_for_name(name: &str) -> Result<ResolvedAdapter> {
 }
 
 /// Resolve from a [`ScanRequest`] (named `custom_adapter` wins).
+///
+/// Order: request `host_registry` (engine-owned) → process-global registry → builtins.
 pub fn resolve_for_request(req: &ScanRequest) -> Result<ResolvedAdapter> {
     if let Some(ref name) = req.custom_adapter {
+        if let Some(ref host) = req.host_registry {
+            if host.has_named(name) {
+                return host.resolve_named(name);
+            }
+        }
         return adapter_for_name(name);
+    }
+    if let Some(ref host) = req.host_registry {
+        if host.has_override(req.format) {
+            return host.resolve_format(req.format);
+        }
     }
     adapter_for(req.format)
 }
@@ -564,6 +583,7 @@ mod tests {
             inject_source_mtime: false,
             file_order: super::super::ScanFileOrder::Path,
             custom_adapter: None,
+            host_registry: None,
             roots: Default::default(),
             protobuf_max_payload_bytes: 1 << 20,
             allow_empty: false,

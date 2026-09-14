@@ -170,6 +170,14 @@ pub trait RustModel: Send + Sync {
     /// Declared output schema (required for zero-row writes and validation).
     fn output_schema(&self) -> SchemaRef;
 
+    /// Optional formula / crate identity mixed into skip fingerprints (ADR-010).
+    ///
+    /// Default `None`. Hosts should return a version string (or hash of kernel source)
+    /// so a Design B change invalidates skip without bumping `contract_version`.
+    fn content_id(&self) -> Option<&str> {
+        None
+    }
+
     /// Whole-table / mega-plan transform.
     ///
     /// Upstream `ref` / bronze tables are already registered on
@@ -219,12 +227,7 @@ pub trait RustModel: Send + Sync {
         input: PartitionInput,
     ) -> Result<RustModelOutput> {
         let _ = (ctx, part, input);
-        bail!(
-            "E_RBT_RUST_PARTITION: execute_partition not implemented for '{}'. \
-             Override RustModel::execute_partition for partition-local kernels, \
-             or rely on execute() mega/fallback path.",
-            self.name()
-        );
+        Err(crate::RbtError::PartitionNotImplemented(self.name().to_string()).into())
     }
 }
 
@@ -283,9 +286,7 @@ impl PartitionKey {
 
     /// Borrowed from WorkUnit / planner bindings.
     pub fn from_map(map: &BTreeMap<String, String>) -> Self {
-        Self {
-            keys: map.clone(),
-        }
+        Self { keys: map.clone() }
     }
 
     /// Value for a partition column, if present.
@@ -415,9 +416,11 @@ pub fn batches_to_stream(
 }
 
 /// True when an error is the default “execute_partition not implemented” signal.
+///
+/// Typed [`crate::RbtError::PartitionNotImplemented`] first; message fallback for
+/// errors built before ADR-011.
 pub fn is_partition_not_implemented(err: &anyhow::Error) -> bool {
-    let s = format!("{err:#}");
-    s.contains("E_RBT_RUST_PARTITION") && s.contains("not implemented")
+    crate::error::is_partition_not_implemented(err)
 }
 
 /// Process-local map of host Rust models (name → impl).
@@ -495,7 +498,12 @@ pub fn validate_batches_schema(batches: &[RecordBatch], expected: &Schema) -> Re
                 expected.fields().len()
             );
         }
-        for (fi, (gf, ef)) in got.fields().iter().zip(expected.fields().iter()).enumerate() {
+        for (fi, (gf, ef)) in got
+            .fields()
+            .iter()
+            .zip(expected.fields().iter())
+            .enumerate()
+        {
             if gf.name() != ef.name() {
                 bail!(
                     "E_RBT_RUST_SCHEMA: batch {bi} field {fi}: name '{}' != declared '{}'",
@@ -657,9 +665,7 @@ mod tests {
 
     #[test]
     fn not_implemented_detector() {
-        let e = anyhow::anyhow!(
-            "E_RBT_RUST_PARTITION: execute_partition not implemented for 'x'"
-        );
+        let e = anyhow::anyhow!("E_RBT_RUST_PARTITION: execute_partition not implemented for 'x'");
         assert!(is_partition_not_implemented(&e));
         assert!(!is_partition_not_implemented(&anyhow::anyhow!("other")));
     }

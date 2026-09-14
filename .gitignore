@@ -11,6 +11,7 @@ examples/full_e2e_rbt_example/lake/design_d_models_output/
 examples/full_e2e_rbt_example/lake/compare_*/
 examples/full_e2e_rbt_example/lake/bronze/lz_stock_bars_parquet/
 examples/full_e2e_rbt_example/.rbt/
+examples/pipeline_graphs/lake/out/
 examples/smoke_fixture/lake/silver/
 examples/smoke_fixture/lake/gold/
 **/__pycache__/

@@ -2,7 +2,7 @@
 
 **Medallion SQL DAGs** for filesystem / object-storage lakes: bronze files → silver → gold, with dbt-shaped models, frontmatter contracts, and in-process DataFusion execution.
 
-> **Status:** **`0.12.0`.** One package: **library + CLI binary `rbt`** (`rbt-datalake` on crates.io). Medallion **SQL + Rust** DAGs: bronze → silver/gold Parquet (DataFusion), multi-value run scope, RBT-C WorkUnits/`--jobs`, scoped_replace, keyed_upsert, **surrogate keys** (hash + MIISK), alias materialize, bronze register reuse, receipts/`--json`, fingerprints, consolidate. **Embeddable** via feature flags, `DagBuilder`, lake `ops`, host UDFs, bronze adapters, and **Design B** `RustModel` (+ `execute_partition`).
+> **Status:** **`0.13.0`.** One package: **library + CLI binary `rbt`** (`rbt-datalake` on crates.io). Medallion **SQL + Rust** DAGs: bronze → silver/gold Parquet (DataFusion), multi-value run scope, RBT-C WorkUnits/`--jobs`, scoped_replace, keyed_upsert, **surrogate keys** (hash + MIISK), skip identity, named **`Pipeline` IR**, alias materialize, bronze register reuse, receipts/`--json`, fingerprints, consolidate. **Embeddable** via `rbt::prelude`, `RbtError`, feature flags, `DagBuilder`, lake `ops`, host UDFs, bronze adapters, and **Design B** `RustModel` (+ `execute_partition`).
 
 ## Why rbt
 
@@ -25,9 +25,9 @@ rbt --help
 
 ```toml
 [dependencies]
-rbt-datalake = "0.12"
+rbt-datalake = "0.13"
 # embed-only (no Iceberg catalog / no CLI binary):
-# rbt-datalake = { version = "0.12", default-features = false, features = ["sql", "parquet"] }
+# rbt-datalake = { version = "0.13", default-features = false, features = ["sql", "parquet"] }
 ```
 
 ```rust
@@ -86,7 +86,7 @@ bash scripts/smoke.sh              # CI baseline (smoke_fixture)
 bash scripts/smoke_feat_a1_a7.sh   # multi-value + scoped_replace + keyed_upsert demos
 ```
 
-## Library embed (0.12 / L1 + Design B + RBT-C + SK)
+## Library embed (0.13 / L1 + Design B + RBT-C + skip identity + Pipeline IR)
 
 Full guide: **[docs/EMBEDDING.md](docs/EMBEDDING.md)** (single-ABI rule + workspace recipe + `catalog_prefix`).
 
@@ -94,11 +94,14 @@ Full guide: **[docs/EMBEDDING.md](docs/EMBEDDING.md)** (single-ABI rule + worksp
 |---------|----------------|
 | Feature flags | `sql`, `parquet`, `jshift`, `iceberg`, `cli` (see [ADR-004](docs/adr/ADR_004_FEATURE_FLAGS.md)) |
 | Shared stack | `rbt::arrow`, `rbt::parquet`, `rbt::datafusion` only — never dual-link Arrow majors |
+| Façade | `rbt::prelude`, `RbtError` ([ADR-011](docs/adr/ADR_011_LIBRARY_SURFACE_ERROR_AND_SESSION.md)) |
 | Programmatic DAG | `DagBuilder`, `ModelSpec` ([ADR-006](docs/adr/ADR_006_DAG_BUILDER_IR.md)); empty `catalog_prefix` by default (L1.10) |
-| Lake ops | `ops::plan_skip`, `stage_model_spec`, `upsert_registry` ([ADR-007](docs/adr/ADR_007_LAKE_OPS_FACADE.md)) |
+| Named pipelines | `Pipeline` / `PipelineBuilder` / `execute_pipeline` ([ADR-012](docs/adr/ADR_012_NAMED_PIPELINE_IR.md)); showcase `examples/pipeline_graphs` |
+| Skip identity | `RunScope::pipeline_id` / `with_identity` / `skip_scope_key` ([ADR-010](docs/adr/ADR_010_SKIP_IDENTITY_AND_DAG_OF_DAGS.md)) |
+| Lake ops | `ops::plan_skip`, `plan_pipeline_skip`, `stage_model_spec`, `upsert_registry` ([ADR-007](docs/adr/ADR_007_LAKE_OPS_FACADE.md)) |
 | Stage re-entry | `stage_register_bronze`, `stage_execute_tiers`, `stage_write_receipt` |
 | Host UDFs | `UdfPack`, `RbtEngineBuilder::with_udf_pack` ([ADR-008](docs/adr/ADR_008_UDF_HOST_SURFACE.md)) |
-| Bronze adapters | builtins + `register_host_adapter` / `register_named_adapter` — [BRONZE_ADAPTERS.md](docs/BRONZE_ADAPTERS.md) |
+| Bronze adapters | builtins + `engine.register_host_adapter` / `register_named_adapter` — [BRONZE_ADAPTERS.md](docs/BRONZE_ADAPTERS.md) |
 | Design B Rust models | `RustModel` + `ModelSpec::rust` — whole-node Arrow transforms ([ADR-003](docs/adr/ADR_003_UDF_RSMODELS.md)) |
 
 ## CLI

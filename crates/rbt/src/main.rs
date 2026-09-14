@@ -46,6 +46,12 @@ struct RunScopeArgs {
     /// Also: env `RBT_FINGERPRINT_MODE`. Project default in `fingerprint.mode` yml.
     #[arg(long, value_name = "MODE")]
     fingerprint_mode: Option<String>,
+    /// Skip-identity pipeline / graph id (ADR-010). Mixed into `latest_*` key; not a path template.
+    #[arg(long = "pipeline-id", value_name = "ID")]
+    pipeline_id: Option<String>,
+    /// Identity bind (`key=value`) for skip receipts. Does **not** expand `{key}` in paths.
+    #[arg(long = "identity", value_name = "KEY=VALUE")]
+    identity: Vec<String>,
     /// Force re-decode / re-spill of bronze landings (disable register reuse cache).
     ///
     /// Independent of `--skip-if-match` (which skips the whole DAG). Default is to **reuse**
@@ -65,14 +71,20 @@ impl RunScopeArgs {
         scope.extend_from_env();
         scope.extend_from_kv_pairs(self.vars.iter().map(String::as_str))?;
         scope.extend_from_var_files(self.var_files.iter().map(String::as_str))?;
+        if let Some(ref id) = self.pipeline_id {
+            scope = scope.with_pipeline_id(id);
+        }
+        for raw in &self.identity {
+            let (k, v) = raw
+                .split_once('=')
+                .with_context(|| format!("E_RBT_IDENTITY: expected KEY=VALUE, got '{raw}'"))?;
+            scope = scope.with_identity(k.trim(), v.trim())?;
+        }
         Ok(scope)
     }
 
     /// Apply CLI fingerprint mode onto a loaded project config (after `RbtProjectConfig::load`).
-    fn apply_fingerprint_override(
-        &self,
-        config: &mut rbt::RbtProjectConfig,
-    ) -> Result<()> {
+    fn apply_fingerprint_override(&self, config: &mut rbt::RbtProjectConfig) -> Result<()> {
         if let Some(ref m) = self.fingerprint_mode {
             config.fingerprint.mode = rbt::FingerprintMode::parse(m)?;
         }
@@ -373,7 +385,10 @@ async fn main() -> Result<()> {
                 "code": code,
                 "message": msg,
             });
-            eprintln!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+            eprintln!(
+                "{}",
+                serde_json::to_string_pretty(&report).unwrap_or_default()
+            );
         }
     }
     result
@@ -1093,14 +1108,10 @@ async fn run_cli(cli: Cli) -> Result<()> {
             report,
             json,
         } => {
-            println!(
-                "[rbt] measure scenario='{scenario}' project={project_dir:?}"
-            );
+            println!("[rbt] measure scenario='{scenario}' project={project_dir:?}");
             let report_data =
                 rbt::run_measure_scenario(&scenario, &project_dir, &output_dir).await?;
-            let out = report.unwrap_or_else(|| {
-                rbt::default_report_path(&project_dir, &scenario)
-            });
+            let out = report.unwrap_or_else(|| rbt::default_report_path(&project_dir, &scenario));
             rbt::write_measure_report(&report_data, &out)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report_data)?);
@@ -1149,9 +1160,7 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 .topological_sequence()?
                 .into_iter()
                 .find(|m| m.name == name)
-                .ok_or_else(|| {
-                    anyhow::anyhow!("E_RBT_CONSOLIDATE: unknown model '{name}'")
-                })?;
+                .ok_or_else(|| anyhow::anyhow!("E_RBT_CONSOLIDATE: unknown model '{name}'"))?;
             let dest_path = node
                 .output_path
                 .as_ref()
@@ -1168,9 +1177,7 @@ async fn run_cli(cli: Cli) -> Result<()> {
             let write_opts = MaterializeWriteOptions::from_config(&config.materialize, true);
             let stats = consolidate_parts_to_parquet(&dest_path, &write_opts)
                 .await
-                .with_context(|| {
-                    format!("E_RBT_CONSOLIDATE: consolidate model '{name}' failed")
-                })?;
+                .with_context(|| format!("E_RBT_CONSOLIDATE: consolidate model '{name}' failed"))?;
             if json {
                 let body = serde_json::json!({
                     "ok": true,

@@ -435,11 +435,10 @@ fn bench_a2_scoped_replace(c: &mut Criterion) {
                         .execute_stream()
                         .await
                         .unwrap();
-                    let st = materialize_scoped_replace_stream(
-                        stream, &dest, &opts, &[], "benchscope",
-                    )
-                    .await
-                    .unwrap();
+                    let st =
+                        materialize_scoped_replace_stream(stream, &dest, &opts, &[], "benchscope")
+                            .await
+                            .unwrap();
                     black_box(st.rows);
                 }
             })

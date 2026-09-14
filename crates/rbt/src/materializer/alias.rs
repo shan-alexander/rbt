@@ -68,17 +68,10 @@ pub struct AliasSidecar {
 
 /// Resolve which upstream model an alias model points at.
 pub fn resolve_alias_upstream(model: &ModelNode) -> Result<String> {
-    if let Some(ref explicit) = model
-        .frontmatter
-        .as_ref()
-        .and_then(|f| f.alias_of.as_ref())
-    {
+    if let Some(ref explicit) = model.frontmatter.as_ref().and_then(|f| f.alias_of.as_ref()) {
         let name = explicit.trim();
         if name.is_empty() {
-            bail!(
-                "E_RBT_ALIAS: model '{}': alias_of is empty",
-                model.name
-            );
+            bail!("E_RBT_ALIAS: model '{}': alias_of is empty", model.name);
         }
         return Ok(name.to_string());
     }
@@ -179,10 +172,7 @@ fn alias_sidecar_path(dest: &Path, parts: bool) -> PathBuf {
     if parts {
         dest.join("_rbt_alias.json")
     } else if let Some(parent) = dest.parent() {
-        let stem = dest
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("model");
+        let stem = dest.file_stem().and_then(|s| s.to_str()).unwrap_or("model");
         parent.join(format!("{stem}._rbt_alias.json"))
     } else {
         PathBuf::from("_rbt_alias.json")
@@ -219,17 +209,17 @@ pub fn materialize_alias(
         publish_link_or_pointer(&dest_parts, source, upstream_model, true)
     } else {
         if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).with_context(|| {
-                format!(
-                    "E_RBT_ALIAS: create parent for {}",
-                    dest.display()
-                )
-            })?;
+            fs::create_dir_all(parent)
+                .with_context(|| format!("E_RBT_ALIAS: create parent for {}", dest.display()))?;
         }
         // Remove previous dest (file or broken link) so hardlink can succeed.
         if dest.exists() || dest.symlink_metadata().is_ok() {
             let meta = dest.symlink_metadata().ok();
-            if meta.as_ref().map(|m| m.file_type().is_dir()).unwrap_or(false) {
+            if meta
+                .as_ref()
+                .map(|m| m.file_type().is_dir())
+                .unwrap_or(false)
+            {
                 fs::remove_dir_all(dest).ok();
             } else {
                 fs::remove_file(dest).ok();
@@ -318,11 +308,9 @@ fn publish_link_or_pointer(
     if let Some(parent) = side_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let body = serde_json::to_vec_pretty(&sidecar)
-        .context("E_RBT_ALIAS: serialize sidecar")?;
-    fs::write(&side_path, body).with_context(|| {
-        format!("E_RBT_ALIAS: write sidecar {}", side_path.display())
-    })?;
+    let body = serde_json::to_vec_pretty(&sidecar).context("E_RBT_ALIAS: serialize sidecar")?;
+    fs::write(&side_path, body)
+        .with_context(|| format!("E_RBT_ALIAS: write sidecar {}", side_path.display()))?;
 
     let bytes = if link_ok && dest.exists() {
         if dest.is_file() {
@@ -375,10 +363,7 @@ fn estimate_rows(source: &Path, parts: bool) -> Option<u64> {
 pub fn alias_ref_path(dest: &Path, stats_path: &Path, parts: bool) -> PathBuf {
     if parts {
         // Prefer dest parts dir if link succeeded.
-        let p = if dest
-            .extension()
-            .and_then(|e| e.to_str()) == Some("parquet")
-        {
+        let p = if dest.extension().and_then(|e| e.to_str()) == Some("parquet") {
             parts_dir_for_parquet(dest)
         } else {
             dest.to_path_buf()
@@ -515,11 +500,14 @@ mod tests {
     #[test]
     fn parse_alias_synonyms() {
         use crate::core::dag::parse_materialization_hint;
-        for s in ["alias", "zero_copy_ref", "zero_copy_clone", "clone", "zero_copy"] {
-            assert!(
-                parse_materialization_hint(s).unwrap().is_alias(),
-                "{s}"
-            );
+        for s in [
+            "alias",
+            "zero_copy_ref",
+            "zero_copy_clone",
+            "clone",
+            "zero_copy",
+        ] {
+            assert!(parse_materialization_hint(s).unwrap().is_alias(), "{s}");
         }
         assert_eq!(Materialization::ZeroCopyClone.as_str(), "alias");
     }

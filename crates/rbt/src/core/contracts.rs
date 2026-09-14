@@ -106,9 +106,7 @@ impl ContractsConfig {
                     )
                 })?;
                 if ec.values.is_empty() {
-                    bail!(
-                        "E_RBT_CONTRACT_EMPTY: contracts.enums.{key} has no values"
-                    );
+                    bail!("E_RBT_CONTRACT_EMPTY: contracts.enums.{key} has no values");
                 }
                 Ok(ec.values.clone())
             }
@@ -199,9 +197,9 @@ pub fn run_contract_diff(
     };
 
     if config.contracts.is_empty() {
-        report.notes.push(
-            "no contracts.enums in rbt_project.yml — contract-diff is a no-op".into(),
-        );
+        report
+            .notes
+            .push("no contracts.enums in rbt_project.yml — contract-diff is a no-op".into());
         return Ok(report);
     }
 
@@ -216,9 +214,11 @@ pub fn run_contract_diff(
         }
 
         for (model_name, column) in probes {
-            let Some(node) = dag.node_map.get(&model_name).and_then(|&idx| {
-                dag.graph.node_weight(idx)
-            }) else {
+            let Some(node) = dag
+                .node_map
+                .get(&model_name)
+                .and_then(|&idx| dag.graph.node_weight(idx))
+            else {
                 report.diagnostics.push(format!(
                     "E_RBT_CONTRACT_PROBE: enum '{enum_name}' probes model '{model_name}' \
                      which is not in the DAG"
@@ -253,12 +253,7 @@ pub fn run_contract_diff(
                     continue;
                 }
             };
-            let sample = match sample_bronze_column(
-                project_dir,
-                config,
-                &fm,
-                &column,
-            ) {
+            let sample = match sample_bronze_column(project_dir, config, &fm, &column) {
                 Ok(s) => s,
                 Err(e) => {
                     // Optional empty artifacts: soft note
@@ -268,9 +263,9 @@ pub fn run_contract_diff(
                         ));
                         continue;
                     }
-                    report.diagnostics.push(format!(
-                        "E_RBT_CONTRACT_PROBE: {model_name}.{column}: {e}"
-                    ));
+                    report
+                        .diagnostics
+                        .push(format!("E_RBT_CONTRACT_PROBE: {model_name}.{column}: {e}"));
                     report.ok = false;
                     continue;
                 }
@@ -278,14 +273,8 @@ pub fn run_contract_diff(
 
             let registered: BTreeSet<String> = ec.values.iter().cloned().collect();
             let observed: BTreeSet<String> = sample.values.iter().cloned().collect();
-            let new_in_bronze: Vec<String> = observed
-                .difference(&registered)
-                .cloned()
-                .collect();
-            let unused: Vec<String> = registered
-                .difference(&observed)
-                .cloned()
-                .collect();
+            let new_in_bronze: Vec<String> = observed.difference(&registered).cloned().collect();
+            let unused: Vec<String> = registered.difference(&observed).cloned().collect();
 
             let col_report = ContractDiffColumn {
                 enum_name: enum_name.clone(),
@@ -416,8 +405,15 @@ fn sample_bronze_column(
     const MAX_LINES_PER_FILE: usize = 50_000;
 
     for path in files.iter().take(MAX_FILES) {
-        sample_json_file(path, req.format, column, &mut values, &mut rows, MAX_LINES_PER_FILE)
-            .with_context(|| format!("sampling {}", path.display()))?;
+        sample_json_file(
+            path,
+            req.format,
+            column,
+            &mut values,
+            &mut rows,
+            MAX_LINES_PER_FILE,
+        )
+        .with_context(|| format!("sampling {}", path.display()))?;
     }
 
     Ok(ColumnSample {

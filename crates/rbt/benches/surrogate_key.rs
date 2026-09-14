@@ -12,9 +12,7 @@ use arrow::datatypes::{DataType, Field, Schema};
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use datafusion::datasource::MemTable;
 use datafusion::prelude::SessionContext;
-use rbt::engine::surrogate_key::{
-    hash_batch_columns, hash_grain_fields, SkAlgo, SkEncoding,
-};
+use rbt::engine::surrogate_key::{hash_batch_columns, hash_grain_fields, SkAlgo, SkEncoding};
 use rbt::engine::udf::register_builtin_udfs;
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,7 +24,9 @@ fn quick() -> bool {
 }
 
 fn gen_grain(n: usize) -> (StringArray, StringArray) {
-    let entities: Vec<String> = (0..n).map(|i| format!("E{:08}", i % (n / 10).max(1))).collect();
+    let entities: Vec<String> = (0..n)
+        .map(|i| format!("E{:08}", i % (n / 10).max(1)))
+        .collect();
     let dates: Vec<String> = (0..n)
         .map(|i| format!("2024-{:02}-{:02}", (i % 12) + 1, (i % 28) + 1))
         .collect();
@@ -75,11 +75,7 @@ fn bench_generation(c: &mut Criterion) {
     g.finish();
 }
 
-fn make_dim_fact(
-    dim_n: usize,
-    fact_n: usize,
-    mode: &str,
-) -> (RecordBatch, RecordBatch) {
+fn make_dim_fact(dim_n: usize, fact_n: usize, mode: &str) -> (RecordBatch, RecordBatch) {
     let dim_ids: Vec<String> = (0..dim_n).map(|i| format!("D{i:06}")).collect();
     let fact_fk: Vec<usize> = (0..fact_n).map(|i| i % dim_n).collect();
 
@@ -128,8 +124,8 @@ fn make_dim_fact(
                 .iter()
                 .map(|id| hash_grain_fields(SkAlgo::Balanced, &[id.as_str()]))
                 .collect();
-            let dim_sk = FixedSizeBinaryArray::try_from_iter(digs.iter().map(|d| d.as_slice()))
-                .unwrap();
+            let dim_sk =
+                FixedSizeBinaryArray::try_from_iter(digs.iter().map(|d| d.as_slice())).unwrap();
             let fact_digs: Vec<&[u8]> = fact_fk.iter().map(|&i| digs[i].as_slice()).collect();
             let fact_sk = FixedSizeBinaryArray::try_from_iter(fact_digs.into_iter()).unwrap();
             let dim = RecordBatch::try_new(

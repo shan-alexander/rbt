@@ -45,7 +45,10 @@ pub fn run_doctor(project_dir: &Path) -> Result<DoctorReport> {
                 report.push(
                     DoctorSeverity::Ok,
                     "OK_PROJECT_PARSE",
-                    format!("parsed project name='{}' version='{}'", cfg.name, cfg.version),
+                    format!(
+                        "parsed project name='{}' version='{}'",
+                        cfg.name, cfg.version
+                    ),
                     None,
                 );
                 inspect_config(project_dir, &cfg, &mut report);
@@ -141,11 +144,7 @@ fn inspect_config(project_dir: &Path, cfg: &RbtProjectConfig, report: &mut Docto
     }
 
     if cfg.materialize.wap {
-        let wap = cfg
-            .materialize
-            .wap_root
-            .as_deref()
-            .unwrap_or(".wap");
+        let wap = cfg.materialize.wap_root.as_deref().unwrap_or(".wap");
         match cfg.resolve_path(project_dir, wap) {
             Ok(p) => report.push(
                 DoctorSeverity::Ok,
@@ -204,7 +203,11 @@ fn inspect_models(project_dir: &Path, cfg: &RbtProjectConfig, report: &mut Docto
                         format!(
                             "model '{name}' output_path {} {}",
                             p.display(),
-                            if exists { "exists" } else { "missing (run model to materialize)" }
+                            if exists {
+                                "exists"
+                            } else {
+                                "missing (run model to materialize)"
+                            }
                         ),
                         Some(p.to_path_buf()),
                     );
@@ -213,6 +216,7 @@ fn inspect_models(project_dir: &Path, cfg: &RbtProjectConfig, report: &mut Docto
             }
             // C0.6: identity SELECT * marts still on table rewrite → suggest alias
             inspect_identity_marts(&dag, report);
+            inspect_skip_path_templates(&dag, report);
             // C3.7: concurrency config + parallel_safe + parts manifests
             inspect_execution_and_parts(project_dir, cfg, &dag, report);
         }
@@ -354,6 +358,37 @@ fn inspect_execution_and_parts(
     let _ = project_dir;
 }
 
+/// ADR-010: `{var}` in scan_path is a run var, not an identity salt.
+fn inspect_skip_path_templates(dag: &crate::core::dag::ModelDag, report: &mut DoctorReport) {
+    let mut n = 0usize;
+    for name in dag.model_names_sorted() {
+        let Some(&idx) = dag.node_map.get(&name) else {
+            continue;
+        };
+        let Some(fm) = dag.graph[idx].frontmatter.as_ref() else {
+            continue;
+        };
+        let Some(path) = fm.scan_path.as_deref() else {
+            continue;
+        };
+        if path.contains('{') {
+            n += 1;
+            if n <= 3 {
+                report.push(
+                    DoctorSeverity::Ok,
+                    "OK_SKIP_TEMPLATE",
+                    format!(
+                        "model '{name}' scan_path has `{{var}}` templates — `--var` expands them; \
+                         `--identity` / `with_identity` does not. Use `--pipeline-id` so two DAGs \
+                         with the same hive vars do not share skip receipts (ADR-010)."
+                    ),
+                    None,
+                );
+            }
+        }
+    }
+}
+
 /// Warn when SQL looks like pure identity but materialization rewrites bytes.
 fn inspect_identity_marts(dag: &crate::core::dag::ModelDag, report: &mut DoctorReport) {
     use crate::core::dag::Materialization;
@@ -365,9 +400,7 @@ fn inspect_identity_marts(dag: &crate::core::dag::ModelDag, report: &mut DoctorR
             report.push(
                 DoctorSeverity::Ok,
                 "OK_ALIAS",
-                format!(
-                    "model '{name}' uses materialization=alias (zero-copy identity)"
-                ),
+                format!("model '{name}' uses materialization=alias (zero-copy identity)"),
                 None,
             );
             continue;

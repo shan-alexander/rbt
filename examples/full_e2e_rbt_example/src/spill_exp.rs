@@ -144,6 +144,7 @@ fn base_req(project: &Path) -> ScanRequest {
         inject_source_mtime: false,
         file_order: rbt::ScanFileOrder::Path,
         custom_adapter: None,
+        host_registry: None,
         roots: {
             let mut r = HashMap::new();
             r.insert("lake".into(), "lake".into());

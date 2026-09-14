@@ -101,10 +101,16 @@ impl SkRegistry {
         for batch in reader {
             let batch = batch.context("E_RBT_SK: registry batch")?;
             let key_idx = batch.schema().index_of(REGISTRY_KEY_COL).with_context(|| {
-                format!("E_RBT_SK: registry missing {REGISTRY_KEY_COL} in {}", path.display())
+                format!(
+                    "E_RBT_SK: registry missing {REGISTRY_KEY_COL} in {}",
+                    path.display()
+                )
             })?;
             let sk_idx = batch.schema().index_of(REGISTRY_SK_COL).with_context(|| {
-                format!("E_RBT_SK: registry missing {REGISTRY_SK_COL} in {}", path.display())
+                format!(
+                    "E_RBT_SK: registry missing {REGISTRY_SK_COL} in {}",
+                    path.display()
+                )
             })?;
             let keys = batch
                 .column(key_idx)
@@ -138,9 +144,8 @@ impl SkRegistry {
 
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).with_context(|| {
-                format!("E_RBT_SK: create registry dir {}", parent.display())
-            })?;
+            fs::create_dir_all(parent)
+                .with_context(|| format!("E_RBT_SK: create registry dir {}", parent.display()))?;
         }
         let schema = Arc::new(Schema::new(vec![
             Field::new(REGISTRY_KEY_COL, DataType::Utf8, false),
@@ -253,11 +258,9 @@ mod tests {
         assert_eq!(sk1.value(1), 2);
         assert_eq!(sk1.value(2), 1); // same grain → same sk
 
-        let batch2 = RecordBatch::try_new(
-            schema,
-            vec![Arc::new(StringArray::from(vec!["b", "c"]))],
-        )
-        .unwrap();
+        let batch2 =
+            RecordBatch::try_new(schema, vec![Arc::new(StringArray::from(vec!["b", "c"]))])
+                .unwrap();
         let (sk2, _) = assign_miisk_column(&batch2, &["id".into()], &path).unwrap();
         assert_eq!(sk2.value(0), 2); // b reused
         assert_eq!(sk2.value(1), 3); // c new

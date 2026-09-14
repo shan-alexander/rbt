@@ -174,9 +174,11 @@ impl ModelSpec {
                     table_name,
                 });
             }
-            let description = self
-                .description
-                .or_else(|| self.frontmatter.as_ref().and_then(|f| f.description.clone()));
+            let description = self.description.or_else(|| {
+                self.frontmatter
+                    .as_ref()
+                    .and_then(|f| f.description.clone())
+            });
             let materialization = self
                 .frontmatter
                 .as_ref()
@@ -235,9 +237,9 @@ impl ModelSpec {
         let (mut compiled_sql, skip_sk_expand) = match self.compiled_sql_override {
             Some(c) => (c, true), // tests / fully expanded SQL
             None => (
-                SqlModelParser::compile_sql(&pure_sql, &self.catalog_prefix).with_context(|| {
-                    format!("E_RBT_DAG_BUILDER: compile SQL for model '{name}'")
-                })?,
+                SqlModelParser::compile_sql(&pure_sql, &self.catalog_prefix).with_context(
+                    || format!("E_RBT_DAG_BUILDER: compile SQL for model '{name}'"),
+                )?,
                 false,
             ),
         };
@@ -294,10 +296,7 @@ impl DagBuilder {
                 format!("E_RBT_DAG_BUILDER: failed to materialize ModelSpec '{name}'")
             })?;
             if dag.node_map.contains_key(&node.name) {
-                bail!(
-                    "E_RBT_DAG_BUILDER: duplicate model name '{}'",
-                    node.name
-                );
+                bail!("E_RBT_DAG_BUILDER: duplicate model name '{}'", node.name);
             }
             let idx = dag.graph.add_node(node.clone());
             dag.node_map.insert(node.name, idx);

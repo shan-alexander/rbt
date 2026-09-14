@@ -533,10 +533,7 @@ pub fn enrich_plan_from_manifests(plan: &mut ExecutionPlan, dag: &ModelDag) {
                     .iter()
                     .all(|(k, v)| meta.keys.get(k) == Some(v))
             {
-                best = Some((
-                    meta.bytes.unwrap_or(0),
-                    meta.rows.unwrap_or(0),
-                ));
+                best = Some((meta.bytes.unwrap_or(0), meta.rows.unwrap_or(0)));
                 break;
             }
         }
@@ -621,9 +618,7 @@ pub fn expand_partition_bindings(
     let mut axes: Vec<Vec<(String, String)>> = Vec::new();
     for k in part_keys {
         let Some(sv) = scope.vars.get(k) else {
-            anyhow::bail!(
-                "E_RBT_WORK_UNIT: partition key '{k}' not in run scope for fan-out"
-            );
+            anyhow::bail!("E_RBT_WORK_UNIT: partition key '{k}' not in run scope for fan-out");
         };
         let vals: Vec<(String, String)> = sv
             .values()

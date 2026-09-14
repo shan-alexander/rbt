@@ -1,0 +1,17 @@
+# Library-host showcase for named Pipeline IR + opt-in graph inflight (ADR-012).
+[package]
+name = "pipeline-graphs-example"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "rbt DAG-of-DAGs demo: dim_daily → fact_hourly / fact_daily with max_inflight=2"
+
+[[bin]]
+name = "pipeline-graphs-example"
+path = "src/main.rs"
+
+[dependencies]
+rbt-datalake = { path = "../../crates/rbt", default-features = false, features = ["sql", "parquet"] }
+tokio = { version = "1.38", features = ["full"] }
+anyhow = "1"

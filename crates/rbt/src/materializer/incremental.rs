@@ -73,9 +73,7 @@ impl PartsLayout {
         match s.trim().to_ascii_lowercase().as_str() {
             "parts" | "part" | "flat" | "rbt" => Ok(Self::Parts),
             "hive" | "hive_dir" | "hive_dirs" | "directory" => Ok(Self::Hive),
-            other => bail!(
-                "E_RBT_LAYOUT: unknown parts_layout '{other}' (parts | hive)"
-            ),
+            other => bail!("E_RBT_LAYOUT: unknown parts_layout '{other}' (parts | hive)"),
         }
     }
 
@@ -291,8 +289,8 @@ fn empty_manifest(strategy: &str) -> IncrementalManifest {
 
 /// FNV-1a content fingerprint of a file (`fnv1a64:hex`).
 pub fn file_content_fp(path: &Path) -> Result<String> {
-    let bytes = fs::read(path)
-        .with_context(|| format!("E_RBT_PART_FP: read {}", path.display()))?;
+    let bytes =
+        fs::read(path).with_context(|| format!("E_RBT_PART_FP: read {}", path.display()))?;
     Ok(format!("fnv1a64:{:016x}", fnv1a64(&bytes)))
 }
 
@@ -303,8 +301,8 @@ pub fn file_content_fp(path: &Path) -> Result<String> {
 pub fn parquet_footer_stats(path: &Path) -> Result<(usize, BTreeMap<String, ColumnStats>)> {
     use parquet::file::reader::{FileReader, SerializedFileReader};
 
-    let file = File::open(path)
-        .with_context(|| format!("E_RBT_PART_STATS: open {}", path.display()))?;
+    let file =
+        File::open(path).with_context(|| format!("E_RBT_PART_STATS: open {}", path.display()))?;
     let reader = SerializedFileReader::new(file)
         .with_context(|| format!("E_RBT_PART_STATS: read footer {}", path.display()))?;
     let meta = reader.metadata();
@@ -343,7 +341,9 @@ pub fn parquet_footer_stats(path: &Path) -> Result<(usize, BTreeMap<String, Colu
     Ok((n_rg, stats))
 }
 
-fn stats_to_strings(st: &parquet::file::statistics::Statistics) -> (Option<String>, Option<String>) {
+fn stats_to_strings(
+    st: &parquet::file::statistics::Statistics,
+) -> (Option<String>, Option<String>) {
     use parquet::file::statistics::Statistics;
     // parquet 58: min/max via typed accessors; absent stats → None
     match st {
@@ -387,11 +387,7 @@ fn stats_to_strings(st: &parquet::file::statistics::Statistics) -> (Option<Strin
 }
 
 /// Whether a part can be skipped: file exists and stored source_fp matches current.
-pub fn part_is_clean(
-    layout_root: &Path,
-    part_rel: &str,
-    current_source_fp: &str,
-) -> bool {
+pub fn part_is_clean(layout_root: &Path, part_rel: &str, current_source_fp: &str) -> bool {
     if current_source_fp.is_empty() {
         return false;
     }
@@ -431,12 +427,8 @@ pub async fn materialize_incremental_append_stream(
     assertions: &[Assertion],
 ) -> Result<StreamWriteStats> {
     let parts_dir = parts_dir_for_parquet(dest_parquet);
-    fs::create_dir_all(&parts_dir).with_context(|| {
-        format!(
-            "E_RBT_INCREMENTAL: mkdir parts {}",
-            parts_dir.display()
-        )
-    })?;
+    fs::create_dir_all(&parts_dir)
+        .with_context(|| format!("E_RBT_INCREMENTAL: mkdir parts {}", parts_dir.display()))?;
     let mut manifest = load_manifest(&parts_dir)?;
     let part_name = next_part_name(&manifest);
     let part_path = parts_dir.join(&part_name);
@@ -449,12 +441,7 @@ pub async fn materialize_incremental_append_stream(
         assertions,
     )
     .await
-    .with_context(|| {
-        format!(
-            "E_RBT_INCREMENTAL: write part {}",
-            part_path.display()
-        )
-    })?;
+    .with_context(|| format!("E_RBT_INCREMENTAL: write part {}", part_path.display()))?;
 
     if stats.rows == 0 {
         // Empty increment: remove empty part if created, leave manifest unchanged.
@@ -885,12 +872,8 @@ pub fn incremental_ref_path(dest_parquet: &Path) -> PathBuf {
 pub fn clear_incremental_parts(dest_parquet: &Path) -> Result<()> {
     let parts = parts_dir_for_parquet(dest_parquet);
     if parts.exists() {
-        fs::remove_dir_all(&parts).with_context(|| {
-            format!(
-                "E_RBT_INCREMENTAL: clear parts {}",
-                parts.display()
-            )
-        })?;
+        fs::remove_dir_all(&parts)
+            .with_context(|| format!("E_RBT_INCREMENTAL: clear parts {}", parts.display()))?;
     }
     let pointer = dest_parquet.with_extension("rbt_incremental.json");
     if pointer.exists() {
@@ -932,12 +915,8 @@ pub async fn materialize_table_parts_only_stream(
 ) -> Result<StreamWriteStats> {
     let parts_dir = parts_dir_for_parquet(dest_parquet);
     if parts_dir.exists() {
-        fs::remove_dir_all(&parts_dir).with_context(|| {
-            format!(
-                "E_RBT_CONSOLIDATE: clear parts {}",
-                parts_dir.display()
-            )
-        })?;
+        fs::remove_dir_all(&parts_dir)
+            .with_context(|| format!("E_RBT_CONSOLIDATE: clear parts {}", parts_dir.display()))?;
     }
     fs::create_dir_all(&parts_dir)?;
     let part_name = "part-full.parquet";
@@ -954,7 +933,9 @@ pub async fn materialize_table_parts_only_stream(
     manifest.updated_at_ms = now_ms();
     if stats.rows > 0 {
         manifest.parts.push(part_name.into());
-        manifest.part_rows.insert(part_name.into(), stats.rows as u64);
+        manifest
+            .part_rows
+            .insert(part_name.into(), stats.rows as u64);
         manifest.total_rows = stats.rows as u64;
         if let Ok(fp) = file_content_fp(&part_path) {
             let (rg, col_stats) = parquet_footer_stats(&part_path).unwrap_or((0, BTreeMap::new()));
@@ -1040,14 +1021,10 @@ pub async fn consolidate_parts_to_parquet(
         fs::create_dir_all(parent)?;
     }
     let mut stream = stream;
-    let stats = crate::materializer::stream::write_parquet_stream(
-        &mut stream,
-        dest_parquet,
-        opts,
-        &[],
-    )
-    .await
-    .context("E_RBT_CONSOLIDATE: write monolith parquet")?;
+    let stats =
+        crate::materializer::stream::write_parquet_stream(&mut stream, dest_parquet, opts, &[])
+            .await
+            .context("E_RBT_CONSOLIDATE: write monolith parquet")?;
 
     // Update pointer note
     let pointer = dest_parquet.with_extension("rbt_incremental.json");
@@ -1081,10 +1058,7 @@ mod tests {
     #[test]
     fn resolve_layout_parse() {
         assert_eq!(PartsLayout::parse("hive").unwrap(), PartsLayout::Hive);
-        assert_eq!(
-            resolve_parts_layout(Some("hive"), None),
-            PartsLayout::Hive
-        );
+        assert_eq!(resolve_parts_layout(Some("hive"), None), PartsLayout::Hive);
         assert_eq!(
             resolve_parts_layout(None, Some("parts")),
             PartsLayout::Parts
@@ -1167,14 +1141,12 @@ mod tests_legacy {
 
         let df1 = ctx.sql("SELECT 1 AS id UNION ALL SELECT 2").await?;
         let s1 = df1.execute_stream().await?;
-        let st1 =
-            materialize_incremental_append_stream(s1, &dest, &opts, &[]).await?;
+        let st1 = materialize_incremental_append_stream(s1, &dest, &opts, &[]).await?;
         assert_eq!(st1.rows, 2);
 
         let df2 = ctx.sql("SELECT 3 AS id").await?;
         let s2 = df2.execute_stream().await?;
-        let st2 =
-            materialize_incremental_append_stream(s2, &dest, &opts, &[]).await?;
+        let st2 = materialize_incremental_append_stream(s2, &dest, &opts, &[]).await?;
         assert_eq!(st2.rows, 1);
 
         let parts = parts_dir_for_parquet(&dest);
@@ -1207,10 +1179,7 @@ mod tests_legacy {
         assert_eq!(st1.rows, 2);
 
         let st2 = materialize_scoped_replace_stream(
-            ctx.sql("SELECT 10 AS id")
-                .await?
-                .execute_stream()
-                .await?,
+            ctx.sql("SELECT 10 AS id").await?.execute_stream().await?,
             &dest,
             &opts,
             &[],
@@ -1245,8 +1214,18 @@ mod tests_legacy {
         // scope_id stability
         let mut scope = RunScope::new().with_var("entity", "a.com");
         scope = scope.with_var("report_date", "2026-08-07");
-        let id1 = scope_part_id("stg_x", "1", &["entity".into(), "report_date".into()], &scope)?;
-        let id2 = scope_part_id("stg_x", "1", &["report_date".into(), "entity".into()], &scope)?;
+        let id1 = scope_part_id(
+            "stg_x",
+            "1",
+            &["entity".into(), "report_date".into()],
+            &scope,
+        )?;
+        let id2 = scope_part_id(
+            "stg_x",
+            "1",
+            &["report_date".into(), "entity".into()],
+            &scope,
+        )?;
         assert_eq!(id1, id2);
         assert_eq!(id1.len(), 16);
 

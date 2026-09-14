@@ -209,7 +209,8 @@ pub fn align_batches_to_declared(
 /// Inventory helper for tests: every token in [`SUPPORTED_LOGICAL_DTYPES`] parses.
 pub fn parse_supported_dtypes_ok() -> Result<()> {
     for d in SUPPORTED_LOGICAL_DTYPES {
-        let _ = parse_logical_dtype(d).with_context(|| format!("dtype inventory failed for {d}"))?;
+        let _ =
+            parse_logical_dtype(d).with_context(|| format!("dtype inventory failed for {d}"))?;
     }
     Ok(())
 }
@@ -261,8 +262,14 @@ mod tests {
         let batch = empty_batch_for_frontmatter(&fm).unwrap();
         assert_eq!(batch.num_rows(), 0);
         let s = batch.schema();
-        assert_eq!(s.field_with_name("id").unwrap().data_type(), &DataType::Int64);
-        assert_eq!(s.field_with_name("name").unwrap().data_type(), &DataType::Utf8);
+        assert_eq!(
+            s.field_with_name("id").unwrap().data_type(),
+            &DataType::Int64
+        );
+        assert_eq!(
+            s.field_with_name("name").unwrap().data_type(),
+            &DataType::Utf8
+        );
         assert_eq!(
             s.field_with_name("active").unwrap().data_type(),
             &DataType::Boolean

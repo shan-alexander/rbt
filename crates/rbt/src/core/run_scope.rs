@@ -66,9 +66,7 @@ impl OnMissing {
         match s.trim().to_ascii_lowercase().as_str() {
             "error" | "fail" | "strict" => Ok(Self::Error),
             "empty" | "empty_frame" | "optional" => Ok(Self::Empty),
-            other => bail!(
-                "E_RBT_ON_MISSING: unknown on_missing '{other}' (expected error|empty)"
-            ),
+            other => bail!("E_RBT_ON_MISSING: unknown on_missing '{other}' (expected error|empty)"),
         }
     }
 
@@ -127,9 +125,7 @@ impl ScopeValue {
             }
             set.insert(t.to_string());
             if set.len() > limit {
-                bail!(
-                    "E_RBT_VAR_LIMIT: multi-value var exceeds limit of {limit} distinct values"
-                );
+                bail!("E_RBT_VAR_LIMIT: multi-value var exceeds limit of {limit} distinct values");
             }
         }
         if set.is_empty() {
@@ -247,8 +243,22 @@ pub struct RunScope {
     #[serde(default)]
     pub run_id: Option<String>,
     /// Max distinct values per multi var (default [`DEFAULT_MULTI_VAR_LIMIT`]).
-    #[serde(default = "default_multi_limit", skip_serializing_if = "is_default_limit")]
+    #[serde(
+        default = "default_multi_limit",
+        skip_serializing_if = "is_default_limit"
+    )]
     pub multi_var_limit: usize,
+    /// Explicit pipeline / graph id mixed into skip identity (ADR-010).
+    ///
+    /// Does **not** expand in `{pipeline}` path templates unless also set via [`Self::with_var`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipeline_id: Option<String>,
+    /// Identity binds: skip key + fingerprint only. **Never** substitute `{key}` in paths/SQL.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub identity: BTreeMap<String, ScopeValue>,
+    /// Optional Design B / host formula ids (`model name` → content id) for skip (ADR-010).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_content_ids: BTreeMap<String, String>,
 }
 
 fn default_true() -> bool {
@@ -278,6 +288,67 @@ impl RunScope {
         self
     }
 
+    /// Set [`Self::pipeline_id`] (skip identity; not a path template).
+    pub fn with_pipeline_id(mut self, id: impl Into<String>) -> Self {
+        let id = id.into();
+        self.pipeline_id = if id.trim().is_empty() { None } else { Some(id) };
+        self
+    }
+
+    /// Identity bind: participates in skip `scope_key` / fingerprints, never `{key}` expansion.
+    ///
+    /// Fails if `key` is already a run var ([`Self::vars`]) — that would silently template-expand.
+    pub fn with_identity(
+        mut self,
+        key: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Result<Self> {
+        let key = key.into();
+        self.insert_identity(key, ScopeValue::single(value.into()))?;
+        Ok(self)
+    }
+
+    /// Optional host/Design B content id for one model (skip invalidation without contract bump).
+    pub fn with_model_content_id(
+        mut self,
+        model: impl Into<String>,
+        content_id: impl Into<String>,
+    ) -> Self {
+        self.model_content_ids
+            .insert(model.into(), content_id.into());
+        self
+    }
+
+    fn insert_identity(&mut self, key: String, value: ScopeValue) -> Result<()> {
+        let key = key.trim();
+        if key.is_empty() {
+            bail!("E_RBT_IDENTITY: identity key must be non-empty");
+        }
+        if self.vars.contains_key(key) {
+            return Err(crate::RbtError::Identity(format!(
+                "key '{key}' is both a run var (templates / hive filters) and an identity var. \
+                 Use with_identity only for skip-key salts that must not expand in paths \
+                 (ADR-010)."
+            ))
+            .into());
+        }
+        self.identity.insert(key.to_string(), value);
+        Ok(())
+    }
+
+    /// Fail-closed identity vs vars overlap (call before skip / execute).
+    pub fn validate_identity(&self) -> Result<()> {
+        for k in self.identity.keys() {
+            if self.vars.contains_key(k) {
+                return Err(crate::RbtError::Identity(format!(
+                    "key '{k}' is both a run var and an identity var"
+                ))
+                .into());
+            }
+        }
+        Ok(())
+    }
+
     /// Bind a multi-value set (deduped, sorted). Degenerates to Single if one value.
     pub fn with_var_multi<I, S>(mut self, key: impl Into<String>, values: I) -> Result<Self>
     where
@@ -296,7 +367,11 @@ impl RunScope {
         Ok(self)
     }
 
-    pub fn insert_var_file(&mut self, key: impl Into<String>, path: impl AsRef<Path>) -> Result<()> {
+    pub fn insert_var_file(
+        &mut self,
+        key: impl Into<String>,
+        path: impl AsRef<Path>,
+    ) -> Result<()> {
         let key = key.into();
         let path = path.as_ref();
         let raw = fs::read_to_string(path).with_context(|| {
@@ -425,9 +500,8 @@ impl RunScope {
                 .or_insert_with(|| ScopeValue::single(val));
         }
         if let Ok(csv) = std::env::var("RBT_VARS") {
-            let _ = self.extend_from_kv_pairs(
-                csv.split(',').map(str::trim).filter(|s| !s.is_empty()),
-            );
+            let _ =
+                self.extend_from_kv_pairs(csv.split(',').map(str::trim).filter(|s| !s.is_empty()));
         }
     }
 
@@ -492,15 +566,38 @@ impl RunScope {
             .unwrap_or_default()
     }
 
-    /// Stable short key for receipts scoped by vars (not including run_id).
+    /// Stable short key for receipts scoped by vars + identity + pipeline_id
+    /// (not including run_id or DAG model-set).
+    ///
+    /// Skip / `latest_*` files use [`Self::skip_scope_key`] so different DAGs with
+    /// the same vars do not share a receipt (ADR-010).
     pub fn scope_key(&self) -> String {
+        format!("s{:016x}", fnv1a64(self.scope_key_body().as_bytes()))
+    }
+
+    fn scope_key_body(&self) -> String {
         let mut parts: Vec<String> = self
             .vars
             .iter()
-            .map(|(k, v)| format!("{k}={}", v.canonical()))
+            .map(|(k, v)| format!("v:{k}={}", v.canonical()))
             .collect();
+        for (k, v) in &self.identity {
+            parts.push(format!("i:{k}={}", v.canonical()));
+        }
+        if let Some(ref p) = self.pipeline_id {
+            if !p.trim().is_empty() {
+                parts.push(format!("p:{p}"));
+            }
+        }
         parts.sort();
-        let body = parts.join("&");
+        parts.join("&")
+    }
+
+    /// Skip / receipt identity: [`Self::scope_key`] plus hash of sorted DAG model names.
+    ///
+    /// Same vars + different `--select` / `DagBuilder` subset → different `latest_*`.
+    pub fn skip_scope_key(&self, dag: &crate::core::dag::ModelDag) -> String {
+        let body = format!("{}&dag={}", self.scope_key_body(), dag.dag_identity());
         format!("s{:016x}", fnv1a64(body.as_bytes()))
     }
 
@@ -620,7 +717,9 @@ mod tests {
             "domain".into(),
             ScopeValue::multi_from_iter(["a.com", "b.com"], 100).unwrap(),
         );
-        let err = expand_braced_vars("d={domain}", &vars).unwrap_err().to_string();
+        let err = expand_braced_vars("d={domain}", &vars)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("E_RBT_VAR_MULTI"), "{err}");
     }
 
@@ -633,7 +732,10 @@ mod tests {
         fm.insert("report_date".into(), "static".into());
         let pb = vec!["domain".into(), "report_date".into(), "run_id".into()];
         let (eq, ins) = scope.effective_partition_filters(&pb, &fm).unwrap();
-        assert_eq!(eq.get("report_date").map(String::as_str), Some("2026-07-29"));
+        assert_eq!(
+            eq.get("report_date").map(String::as_str),
+            Some("2026-07-29")
+        );
         assert_eq!(eq.get("domain").map(String::as_str), Some("acme.com"));
         assert!(!eq.contains_key("run_id"));
         assert!(ins.is_empty());
@@ -649,7 +751,10 @@ mod tests {
         let (eq, ins) = scope
             .effective_partition_filters(&pb, &HashMap::new())
             .unwrap();
-        assert_eq!(eq.get("report_date").map(String::as_str), Some("2026-08-07"));
+        assert_eq!(
+            eq.get("report_date").map(String::as_str),
+            Some("2026-08-07")
+        );
         assert!(!eq.contains_key("entity"));
         assert_eq!(
             ins.get("entity").map(|v| v.as_slice()),
@@ -664,14 +769,21 @@ mod tests {
             .unwrap();
         assert_eq!(s.vars.get("run_id").and_then(|v| v.as_single()), Some("r1"));
         assert!(s.vars.get("entity").unwrap().is_multi());
-        assert_eq!(s.vars.get("entity").unwrap().values(), vec!["a.com", "b.com"]);
+        assert_eq!(
+            s.vars.get("entity").unwrap().values(),
+            vec!["a.com", "b.com"]
+        );
     }
 
     #[test]
     fn parse_json_array_form() {
         let mut s = RunScope::new();
-        s.extend_from_kv_pairs([r#"entity:=["x.com","y.com"]"#]).unwrap();
-        assert_eq!(s.vars.get("entity").unwrap().values(), vec!["x.com", "y.com"]);
+        s.extend_from_kv_pairs([r#"entity:=["x.com","y.com"]"#])
+            .unwrap();
+        assert_eq!(
+            s.vars.get("entity").unwrap().values(),
+            vec!["x.com", "y.com"]
+        );
     }
 
     #[test]
@@ -680,7 +792,10 @@ mod tests {
         let p = dir.path().join("ents.txt");
         fs::write(&p, "a.com\n# comment\nb.com\n\n").unwrap();
         let s = RunScope::new().with_var_file("entity", &p).unwrap();
-        assert_eq!(s.vars.get("entity").unwrap().values(), vec!["a.com", "b.com"]);
+        assert_eq!(
+            s.vars.get("entity").unwrap().values(),
+            vec!["a.com", "b.com"]
+        );
     }
 
     #[test]
@@ -688,5 +803,30 @@ mod tests {
         let sv = ScopeValue::multi_from_iter(["only"], 10).unwrap();
         assert_eq!(sv.as_single(), Some("only"));
         assert!(!sv.is_multi());
+    }
+
+    #[test]
+    fn identity_rejected_if_also_var() {
+        let err = RunScope::new()
+            .with_var("slice", "hourly")
+            .with_identity("slice", "hourly")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("E_RBT_IDENTITY"), "{err}");
+    }
+
+    #[test]
+    fn identity_not_in_partition_filters() {
+        let scope = RunScope::new()
+            .with_identity("slice", "hourly")
+            .unwrap()
+            .with_var("entity", "a.com");
+        let pb = vec!["slice".into(), "entity".into()];
+        let (eq, ins) = scope
+            .effective_partition_filters(&pb, &HashMap::new())
+            .unwrap();
+        assert_eq!(eq.get("entity").map(String::as_str), Some("a.com"));
+        assert!(!eq.contains_key("slice"));
+        assert!(ins.is_empty());
     }
 }

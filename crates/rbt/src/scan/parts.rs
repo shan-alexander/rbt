@@ -63,19 +63,14 @@ pub fn is_parts_directory(path: &Path) -> bool {
 /// List parquet part files in stable order (manifest order, else sorted names).
 pub fn list_part_files(parts_dir: &Path) -> Result<Vec<PathBuf>> {
     if !parts_dir.is_dir() {
-        bail!(
-            "E_RBT_PARTS: not a directory: {}",
-            parts_dir.display()
-        );
+        bail!("E_RBT_PARTS: not a directory: {}", parts_dir.display());
     }
     let man_path = manifest_path(parts_dir);
     if man_path.is_file() {
-        let raw = fs::read_to_string(&man_path).with_context(|| {
-            format!("E_RBT_PARTS: read manifest {}", man_path.display())
-        })?;
-        let man: PartsManifest = serde_json::from_str(&raw).with_context(|| {
-            format!("E_RBT_PARTS: parse manifest {}", man_path.display())
-        })?;
+        let raw = fs::read_to_string(&man_path)
+            .with_context(|| format!("E_RBT_PARTS: read manifest {}", man_path.display()))?;
+        let man: PartsManifest = serde_json::from_str(&raw)
+            .with_context(|| format!("E_RBT_PARTS: parse manifest {}", man_path.display()))?;
         let mut out = Vec::with_capacity(man.parts.len());
         for name in &man.parts {
             let p = parts_dir.join(name);
@@ -127,7 +122,7 @@ pub fn manifest_total_rows(parts_dir: &Path) -> Option<u64> {
 mod tests {
     use super::*;
     use std::fs::File;
-use std::io::Write;
+    use std::io::Write;
 
     #[test]
     fn list_from_manifest_order() {

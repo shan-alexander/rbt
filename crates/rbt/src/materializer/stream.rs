@@ -221,12 +221,24 @@ pub async fn materialize_stream(
             write_parquet_stream(&mut stream, destination_path, opts, assertions).await
         }
         OutputFormat::Jsonl => {
-            write_line_stream(&mut stream, destination_path, opts, assertions, LineFormat::Jsonl)
-                .await
+            write_line_stream(
+                &mut stream,
+                destination_path,
+                opts,
+                assertions,
+                LineFormat::Jsonl,
+            )
+            .await
         }
         OutputFormat::Csv => {
-            write_line_stream(&mut stream, destination_path, opts, assertions, LineFormat::Csv)
-                .await
+            write_line_stream(
+                &mut stream,
+                destination_path,
+                opts,
+                assertions,
+                LineFormat::Csv,
+            )
+            .await
         }
         OutputFormat::Iceberg => match opts.iceberg_mode {
             crate::core::project::IcebergWriteMode::Catalog => {
@@ -267,8 +279,7 @@ pub async fn materialize_stream(
                 } else {
                     destination_path.with_extension("parquet")
                 };
-            let stats =
-                write_parquet_stream(&mut stream, &parquet_path, opts, assertions).await?;
+            let stats = write_parquet_stream(&mut stream, &parquet_path, opts, assertions).await?;
             // Build iceberg sidecar from written parquet (schema + row count) without re-materializing batches.
             write_iceberg_sidecar_from_parquet(&parquet_path, stats.rows, &stats.path)?;
             Ok(stats)
@@ -350,9 +361,9 @@ pub async fn write_parquet_stream(
                 batch = stamp_batch(&batch, lin)?;
             }
             if !runner.is_empty() {
-                runner.observe_batch(&batch).map_err(|e| {
-                    anyhow::anyhow!("E_RBT_MATERIALIZE_ASSERT: {e}")
-                })?;
+                runner
+                    .observe_batch(&batch)
+                    .map_err(|e| anyhow::anyhow!("E_RBT_MATERIALIZE_ASSERT: {e}"))?;
             }
             writer.write(&batch).with_context(|| {
                 format!(
@@ -366,9 +377,7 @@ pub async fn write_parquet_stream(
             let in_progress = writer.in_progress_size();
             if in_progress >= opts.max_row_group_bytes {
                 writer.flush().with_context(|| {
-                    format!(
-                        "E_RBT_MATERIALIZE_PARQUET: flush row group at {in_progress} bytes"
-                    )
+                    format!("E_RBT_MATERIALIZE_PARQUET: flush row group at {in_progress} bytes")
                 })?;
             }
             // batch dropped here
@@ -451,12 +460,8 @@ async fn write_line_stream(
     if let Some(parent) = partial.parent() {
         fs::create_dir_all(parent)?;
     }
-    let file = File::create(&partial).with_context(|| {
-        format!(
-            "E_RBT_MATERIALIZE_IO: create partial {}",
-            partial.display()
-        )
-    })?;
+    let file = File::create(&partial)
+        .with_context(|| format!("E_RBT_MATERIALIZE_IO: create partial {}", partial.display()))?;
     let mut runner = StreamingAssertionRunner::new(assertions, opts.fail_fast_assertions);
     let mut rows = 0usize;
     let mut batches = 0usize;
@@ -466,9 +471,8 @@ async fn write_line_stream(
             LineFormat::Jsonl => {
                 let mut writer = arrow::json::LineDelimitedWriter::new(file);
                 while let Some(item) = stream.next().await {
-                    let batch = item.map_err(|e| {
-                        anyhow::anyhow!("E_RBT_MATERIALIZE_STREAM: {e}")
-                    })?;
+                    let batch =
+                        item.map_err(|e| anyhow::anyhow!("E_RBT_MATERIALIZE_STREAM: {e}"))?;
                     if !runner.is_empty() {
                         runner.observe_batch(&batch)?;
                     }
@@ -481,9 +485,8 @@ async fn write_line_stream(
             LineFormat::Csv => {
                 let mut writer = arrow::csv::Writer::new(file);
                 while let Some(item) = stream.next().await {
-                    let batch = item.map_err(|e| {
-                        anyhow::anyhow!("E_RBT_MATERIALIZE_STREAM: {e}")
-                    })?;
+                    let batch =
+                        item.map_err(|e| anyhow::anyhow!("E_RBT_MATERIALIZE_STREAM: {e}"))?;
                     if !runner.is_empty() {
                         runner.observe_batch(&batch)?;
                     }
@@ -543,7 +546,10 @@ async fn write_iceberg_stream(
     fs::create_dir_all(&meta_dir)?;
 
     // Preserve prior metadata JSON files into staging for history.
-    if let Some(old_meta) = table_root.join("metadata").exists().then(|| table_root.join("metadata"))
+    if let Some(old_meta) = table_root
+        .join("metadata")
+        .exists()
+        .then(|| table_root.join("metadata"))
     {
         if let Ok(entries) = fs::read_dir(&old_meta) {
             for e in entries.flatten() {
@@ -676,14 +682,7 @@ fn write_iceberg_sidecar_from_parquet(
     }
     let data_name = "part-00000.parquet";
     fs::copy(parquet_path, data_dir.join(data_name))?;
-    write_iceberg_metadata(
-        &table_root,
-        &schema,
-        row_count,
-        data_name,
-        next,
-        &mut log,
-    )?;
+    write_iceberg_metadata(&table_root, &schema, row_count, data_name, next, &mut log)?;
     Ok(())
 }
 
@@ -842,15 +841,19 @@ pub fn load_parquet_batches(path: &Path) -> Result<Vec<RecordBatch>> {
         .with_context(|| format!("E_RBT_REF_LOAD: parquet reader {}", path.display()))?;
     let mut out = Vec::new();
     for item in reader {
-        out.push(item.with_context(|| {
-            format!("E_RBT_REF_LOAD: read batch from {}", path.display())
-        })?);
+        out.push(
+            item.with_context(|| format!("E_RBT_REF_LOAD: read batch from {}", path.display()))?,
+        );
     }
     Ok(out)
 }
 
 /// Empty schema-only Parquet (0 rows) so ref() registration has a file.
-pub fn write_empty_parquet(schema: SchemaRef, path: &Path, opts: &MaterializeWriteOptions) -> Result<()> {
+pub fn write_empty_parquet(
+    schema: SchemaRef,
+    path: &Path,
+    opts: &MaterializeWriteOptions,
+) -> Result<()> {
     let partial = partial_path_for(path);
     remove_if_exists(&partial);
     if let Some(parent) = partial.parent() {
@@ -946,9 +949,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let dest = temp.path().join("dup.parquet");
         let ctx = SessionContext::new();
-        let df = ctx
-            .sql("SELECT * FROM (VALUES (1), (1)) AS t(id)")
-            .await?;
+        let df = ctx.sql("SELECT * FROM (VALUES (1), (1)) AS t(id)").await?;
         let stream = df.execute_stream().await?;
         let opts = MaterializeWriteOptions::default();
         let assertions = vec![Assertion::UniqueKey {
@@ -995,5 +996,4 @@ mod tests {
         assert_eq!(n, 0);
         Ok(())
     }
-
 }

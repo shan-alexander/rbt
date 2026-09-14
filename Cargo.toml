@@ -4,11 +4,13 @@ members = [
     "crates/rbt",
     # Ideal showcase host (Design B + finance-solution). Publish=false.
     "examples/full_e2e_rbt_example",
+    # Named Pipeline IR + graph inflight (ADR-012). Publish=false.
+    "examples/pipeline_graphs",
 ]
 # Core product package + optional example host.
 
 [workspace.package]
-version = "0.12.0"
+version = "0.13.0"
 edition = "2021"
 license = "Apache-2.0"
 authors = ["rbt contributors"]

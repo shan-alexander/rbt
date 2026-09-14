@@ -3,7 +3,7 @@ use super::frontmatter::{
     StagingFrontmatter,
 };
 use super::parser::{DependencyRef, SqlModelParser};
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use petgraph::algo::{is_cyclic_directed, toposort};
 use petgraph::graph::{DiGraph, NodeIndex};
 use serde::{Deserialize, Serialize};
@@ -59,9 +59,7 @@ pub fn parse_materialization_hint(s: &str) -> Result<Materialization> {
             Ok(Materialization::ScopedReplace)
         }
         "incremental_merge" | "merge" => Ok(Materialization::IncrementalMerge),
-        "keyed_upsert" | "upsert" | "scd1" | "type1" | "type_1" => {
-            Ok(Materialization::KeyedUpsert)
-        }
+        "keyed_upsert" | "upsert" | "scd1" | "type1" | "type_1" => Ok(Materialization::KeyedUpsert),
         "alias" | "zero_copy_ref" | "zero_copy_clone" | "zero_copy" | "clone" => {
             Ok(Materialization::ZeroCopyClone)
         }
@@ -214,7 +212,7 @@ pub struct ModelNode {
 }
 
 /// Complete pipeline DAG with topological execution tiering and cycle detection.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ModelDag {
     pub graph: DiGraph<ModelNode, ()>,
     pub node_map: HashMap<String, NodeIndex>,
@@ -223,6 +221,44 @@ pub struct ModelDag {
 impl ModelDag {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Sorted model names (skip identity / diagnostics).
+    pub fn model_names_sorted(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.node_map.keys().cloned().collect();
+        names.sort();
+        names
+    }
+
+    /// Stable short id of the model-set (`d` + fnv1a64 of sorted names). ADR-010.
+    pub fn dag_identity(&self) -> String {
+        let body = self.model_names_sorted().join("\n");
+        format!("d{:016x}", super::run_scope::fnv1a64(body.as_bytes()))
+    }
+
+    /// Topological model names without cloning full [`ModelNode`]s.
+    pub fn topological_names(&self) -> Result<Vec<String>> {
+        let indices = toposort(&self.graph, None)
+            .map_err(|_| anyhow!("Circular dependency found during topological sort"))?;
+        Ok(indices
+            .into_iter()
+            .map(|i| self.graph[i].name.clone())
+            .collect())
+    }
+
+    /// Upstream **model** names (`ref()`), not bronze `source()`.
+    pub fn upstream_model_names(&self, name: &str) -> Vec<String> {
+        let Some(idx) = self.node_map.get(name) else {
+            return Vec::new();
+        };
+        self.graph[*idx]
+            .dependencies
+            .iter()
+            .filter_map(|d| match d {
+                DependencyRef::Model(n) => Some(n.clone()),
+                DependencyRef::Source { .. } => None,
+            })
+            .collect()
     }
 
     /// Registers a raw model SQL definition into the DAG with a default Parquet format.
@@ -345,10 +381,7 @@ impl ModelDag {
                     } else {
                         let available: Vec<String> = name_map.keys().cloned().collect();
                         return Err(crate::core::diagnostics::dep_missing_report(
-                            &node.name,
-                            dep_name,
-                            &available,
-                            None,
+                            &node.name, dep_name, &available, None,
                         )
                         .into_error());
                     }
@@ -594,8 +627,9 @@ impl ModelDag {
                         });
                     }
                 } else {
-                    let resolved = super::paths::resolve_project_path(project_dir, scan_path, roots)
-                        .unwrap_or_else(|_| project_dir.join(scan_path));
+                    let resolved =
+                        super::paths::resolve_project_path(project_dir, scan_path, roots)
+                            .unwrap_or_else(|_| project_dir.join(scan_path));
                     report.diagnostics.push(BronzeDiagnostic {
                         model: node.name.clone(),
                         severity,
@@ -704,9 +738,10 @@ impl ModelDag {
                             model: node.name.clone(),
                             severity: DiagnosticSeverity::Warning,
                             code: "W_RBT_MART_SCAN_CONTRACT",
-                            message: "mart (dim_/fact_/obt_) declares a bronze scan/parts contract; \
+                            message:
+                                "mart (dim_/fact_/obt_) declares a bronze scan/parts contract; \
                                  prefer scan on stg_*, business prep on tf_*, thin marts via ref()"
-                                .into(),
+                                    .into(),
                         });
                     }
                 }
@@ -1013,10 +1048,7 @@ mod tests {
             "db",
         )?;
         let err = dag.build_graph().unwrap_err().to_string();
-        assert!(
-            err.contains("E_RBT_LAYER_TRANSFORM_BAND"),
-            "got {err}"
-        );
+        assert!(err.contains("E_RBT_LAYER_TRANSFORM_BAND"), "got {err}");
         Ok(())
     }
 

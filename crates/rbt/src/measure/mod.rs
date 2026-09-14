@@ -179,11 +179,8 @@ async fn measure_validate_dx(project_dir: &Path) -> Result<MeasureReport> {
     let start = Instant::now();
     let dag = config.build_dag(project_dir, None)?;
     let _tiers = dag.execution_tiers()?;
-    let report = dag.validate_bronze_sources_with_roots(
-        project_dir,
-        BronzeCheckMode::Fail,
-        &config.roots,
-    )?;
+    let report =
+        dag.validate_bronze_sources_with_roots(project_dir, BronzeCheckMode::Fail, &config.roots)?;
     let wall_ms = start.elapsed().as_millis();
     let ok = !report.has_errors();
     Ok(MeasureReport {
@@ -252,10 +249,7 @@ async fn measure_incremental_stub(project_dir: &Path, output_dir: &Path) -> Resu
 }
 
 /// Run the project DAG twice: stream (default) then collect; report both.
-async fn measure_stream_vs_collect(
-    project_dir: &Path,
-    output_dir: &Path,
-) -> Result<MeasureReport> {
+async fn measure_stream_vs_collect(project_dir: &Path, output_dir: &Path) -> Result<MeasureReport> {
     let config = RbtProjectConfig::load(project_dir)?;
     let dag = config.build_dag(project_dir, None)?;
 
@@ -318,7 +312,8 @@ async fn measure_stream_vs_collect(
             cr as i64 - sr as i64
         ));
         notes.push(
-            "RSS is process VmRSS after each pass (not allocator peak); treat as directional".into(),
+            "RSS is process VmRSS after each pass (not allocator peak); treat as directional"
+                .into(),
         );
     } else {
         notes.push("RSS unavailable on this platform (Linux VmRSS only)".into());
@@ -549,7 +544,8 @@ async fn measure_complex_bronze(project_dir: &Path, output_dir: &Path) -> Result
     let mut run_id = "run20260802T023408Z".to_string();
     let pointer = project.join("lake/lz/LATEST_RUN.json");
     if pointer.is_file() {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&pointer)?)
+        if let Ok(v) =
+            serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&pointer)?)
         {
             if let Some(s) = v.get("domain").and_then(|x| x.as_str()) {
                 domain = s.to_string();
@@ -761,22 +757,14 @@ async fn measure_multi_value_in_vs_fanout(output_dir: &Path) -> Result<MeasureRe
         let path = dir.join("data.jsonl");
         let mut f = fs::File::create(&path)?;
         for i in 0..rows_per {
-            writeln!(
-                f,
-                r#"{{"entity":"{ent}","id":{i},"v":{}}}"#,
-                i % 5
-            )?;
+            writeln!(f, r#"{{"entity":"{ent}","id":{i},"v":{}}}"#, i % 5)?;
         }
     }
 
     let fanout = std::env::var("RBT_MEASURE_FANOUT")
         .map(|v| matches!(v.as_str(), "1" | "true" | "yes"))
         .unwrap_or(false);
-    let mat = if fanout {
-        "scoped_replace"
-    } else {
-        "table"
-    };
+    let mat = if fanout { "scoped_replace" } else { "table" };
 
     fs::write(
         root.join("models/staging/stg_events.sql"),

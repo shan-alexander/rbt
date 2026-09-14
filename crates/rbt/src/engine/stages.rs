@@ -150,6 +150,9 @@ pub fn stage_write_receipt(args: ReceiptWriteArgs<'_>) -> Result<PathBuf> {
         skipped: args.skipped,
         skip_reason: args.skip_reason,
         bronze_fingerprint: args.bronze_fingerprint,
+        pipeline_id: args.scope.pipeline_id.clone(),
+        identity: args.scope.identity.clone(),
+        dag_identity: None,
         models_executed: args.models_executed,
         total_rows: args.total_rows,
         bronze_sources: args.bronze_sources,
@@ -174,9 +177,7 @@ pub fn expand_model_selection(
     let mut out = only.clone();
     for name in only {
         let Some(&idx) = dag.node_map.get(name) else {
-            anyhow::bail!(
-                "E_RBT_SELECT: unknown model '{name}' in only_models (not in DAG)"
-            );
+            anyhow::bail!("E_RBT_SELECT: unknown model '{name}' in only_models (not in DAG)");
         };
         // Walk inbound edges (dependencies).
         let mut stack = vec![idx];
@@ -187,7 +188,10 @@ pub fn expand_model_selection(
             }
             let node_name = dag.graph[n].name.clone();
             out.insert(node_name);
-            for dep in dag.graph.neighbors_directed(n, petgraph::Direction::Incoming) {
+            for dep in dag
+                .graph
+                .neighbors_directed(n, petgraph::Direction::Incoming)
+            {
                 stack.push(dep);
             }
         }

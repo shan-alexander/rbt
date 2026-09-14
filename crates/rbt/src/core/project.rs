@@ -261,9 +261,9 @@ impl FingerprintAlgo {
         match s.trim().to_ascii_lowercase().as_str() {
             "blake3" | "b3" => Ok(Self::Blake3),
             "sha256" | "sha2" | "sha-256" => Ok(Self::Sha256),
-            other => anyhow::bail!(
-                "E_RBT_FINGERPRINT_MODE: unknown algo '{other}' (blake3 | sha256)"
-            ),
+            other => {
+                anyhow::bail!("E_RBT_FINGERPRINT_MODE: unknown algo '{other}' (blake3 | sha256)")
+            }
         }
     }
 
@@ -813,21 +813,22 @@ impl RbtProjectConfig {
                     project_file.display()
                 )
             })?;
-            let mut config: RbtProjectConfig = serde_yaml::from_str(&content).with_context(|| {
-                format!(
-                    "E_RBT_PROJECT_LOAD: failed to parse {}\n\n\
+            let mut config: RbtProjectConfig =
+                serde_yaml::from_str(&content).with_context(|| {
+                    format!(
+                        "E_RBT_PROJECT_LOAD: failed to parse {}\n\n\
                      What failed:\n  YAML syntax or type mismatch in project config.\n\n\
                      Context:\n  project_dir: {}\n  file: {}\n\n\
                      How to fix:\n  1. Validate YAML indentation and quotes.\n  \
                      2. Check keys: name, version, models_dir, target_path, optional \
                      materialize:/scan:/roots:/layers:/contracts:/fingerprint.\n  \
                      3. rbt doctor -p {}",
-                    project_file.display(),
-                    project_dir.display(),
-                    project_file.display(),
-                    project_dir.display()
-                )
-            })?;
+                        project_file.display(),
+                        project_dir.display(),
+                        project_file.display(),
+                        project_dir.display()
+                    )
+                })?;
 
             let defaults = Self::default();
             for (key, val) in defaults.layers {
@@ -1080,10 +1081,7 @@ mod tests {
             ModelLayer::Transform,
             "parquet",
         )?;
-        assert_eq!(
-            tf_path,
-            project_dir.join("lake/gold/tf/tf_1m_bars.parquet")
-        );
+        assert_eq!(tf_path, project_dir.join("lake/gold/tf/tf_1m_bars.parquet"));
 
         let mart_path = config.resolve_model_target_path(
             project_dir,
@@ -1114,8 +1112,14 @@ mod tests {
     #[test]
     fn consolidate_policy_parse_and_yaml() -> Result<()> {
         assert_eq!(ConsolidatePolicy::parse("never")?, ConsolidatePolicy::Never);
-        assert_eq!(ConsolidatePolicy::parse("ALWAYS")?, ConsolidatePolicy::Always);
-        assert_eq!(ConsolidatePolicy::parse("parts_only")?, ConsolidatePolicy::Never);
+        assert_eq!(
+            ConsolidatePolicy::parse("ALWAYS")?,
+            ConsolidatePolicy::Always
+        );
+        assert_eq!(
+            ConsolidatePolicy::parse("parts_only")?,
+            ConsolidatePolicy::Never
+        );
         assert!(ConsolidatePolicy::Auto.table_writes_monolith());
         assert!(!ConsolidatePolicy::Never.table_writes_monolith());
         assert!(ConsolidatePolicy::Always.parts_also_write_monolith());

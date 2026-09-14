@@ -95,9 +95,7 @@ impl UpsertConfig {
         if let Some(ref cmp) = compare_columns {
             for c in cmp {
                 if key_set.contains(c.as_str()) {
-                    bail!(
-                        "E_RBT_UPSERT_SCHEMA: compare_columns '{c}' overlaps unique_key"
-                    );
+                    bail!("E_RBT_UPSERT_SCHEMA: compare_columns '{c}' overlaps unique_key");
                 }
                 if touch_set.contains(c.as_str()) {
                     bail!(
@@ -130,9 +128,7 @@ impl UpsertConfig {
         if let Some(ref explicit) = self.compare_columns {
             for c in explicit {
                 if schema.index_of(c).is_err() {
-                    bail!(
-                        "E_RBT_UPSERT_SCHEMA: compare_columns '{c}' not found in result schema"
-                    );
+                    bail!("E_RBT_UPSERT_SCHEMA: compare_columns '{c}' not found in result schema");
                 }
             }
             return Ok(explicit.clone());
@@ -163,16 +159,12 @@ impl UpsertConfig {
     pub fn validate_schema(&self, schema: &Schema) -> Result<()> {
         for k in &self.unique_key {
             if schema.index_of(k).is_err() {
-                bail!(
-                    "E_RBT_UPSERT_KEY: unique_key column '{k}' missing from SQL result schema"
-                );
+                bail!("E_RBT_UPSERT_KEY: unique_key column '{k}' missing from SQL result schema");
             }
         }
         for t in &self.touch_columns {
             if schema.index_of(t).is_err() {
-                bail!(
-                    "E_RBT_UPSERT_SCHEMA: touch_columns '{t}' missing from SQL result schema"
-                );
+                bail!("E_RBT_UPSERT_SCHEMA: touch_columns '{t}' missing from SQL result schema");
             }
         }
         let _ = self.resolve_compare_columns(schema)?;
@@ -451,9 +443,7 @@ fn scalar_eq(a: &dyn Array, ra: usize, b: &dyn Array, rb: usize) -> Result<bool>
             let bb = b.as_any().downcast_ref::<BooleanArray>().unwrap();
             Ok(aa.value(ra) == bb.value(rb))
         }
-        other => bail!(
-            "E_RBT_UPSERT_SCHEMA: compare type {other:?} not supported"
-        ),
+        other => bail!("E_RBT_UPSERT_SCHEMA: compare type {other:?} not supported"),
     }
 }
 
@@ -480,7 +470,11 @@ fn columns_equal(
 
 /// Merge schemas: existing fields first, then any new fields from incoming.
 fn merge_schemas(existing: &Schema, incoming: &Schema) -> SchemaRef {
-    let mut fields: Vec<Field> = existing.fields().iter().map(|f| f.as_ref().clone()).collect();
+    let mut fields: Vec<Field> = existing
+        .fields()
+        .iter()
+        .map(|f| f.as_ref().clone())
+        .collect();
     let mut seen: HashSet<String> = fields.iter().map(|f| f.name().to_string()).collect();
     for f in incoming.fields() {
         if seen.insert(f.name().clone()) {
@@ -565,8 +559,7 @@ fn maps_to_batch(
             .map_err(|e| anyhow::anyhow!("E_RBT_UPSERT_SCHEMA: concat col {name}: {e}"))?;
         columns.push(col);
     }
-    RecordBatch::try_new(out_schema, columns)
-        .context("E_RBT_UPSERT_SCHEMA: assemble upsert batch")
+    RecordBatch::try_new(out_schema, columns).context("E_RBT_UPSERT_SCHEMA: assemble upsert batch")
 }
 
 /// Pure in-memory Type-1 upsert (RBT-A7.3).
@@ -671,13 +664,11 @@ pub fn upsert_batches(
                     maps_to_batch(out_schema.clone(), &[store.get(&key).unwrap().clone()])?;
                 let attrs_equal = columns_equal(&old_batch, 0, incoming, r, &compare)?;
                 if attrs_equal {
-                    let new_map =
-                        touch_row_map(&old_batch, 0, incoming, r, &cfg.touch_columns)?;
+                    let new_map = touch_row_map(&old_batch, 0, incoming, r, &cfg.touch_columns)?;
                     store.insert(key, new_map);
                     stats.rows_touched += 1;
                 } else {
-                    let new_map =
-                        update_row_map(&old_batch, 0, incoming, r, &cfg.unique_key)?;
+                    let new_map = update_row_map(&old_batch, 0, incoming, r, &cfg.unique_key)?;
                     store.insert(key, new_map);
                     stats.rows_updated += 1;
                 }
@@ -685,15 +676,10 @@ pub fn upsert_batches(
         }
     }
 
-    stats.rows_kept = order
-        .iter()
-        .filter(|k| !seen_incoming.contains(*k))
-        .count();
+    stats.rows_kept = order.iter().filter(|k| !seen_incoming.contains(*k)).count();
 
-    let rows: Vec<BTreeMap<String, ArrayRef>> = order
-        .iter()
-        .filter_map(|k| store.get(k).cloned())
-        .collect();
+    let rows: Vec<BTreeMap<String, ArrayRef>> =
+        order.iter().filter_map(|k| store.get(k).cloned()).collect();
     let batch = maps_to_batch(out_schema, &rows)?;
     stats.total_rows = batch.num_rows();
     Ok(UpsertResult { batch, stats })
@@ -739,10 +725,7 @@ pub fn materialize_keyed_upsert(
                 rows,
                 batches: existing.len(),
                 path: dest_parquet.to_path_buf(),
-                bytes_written: dest_parquet
-                    .metadata()
-                    .map(|m| m.len())
-                    .unwrap_or(0),
+                bytes_written: dest_parquet.metadata().map(|m| m.len()).unwrap_or(0),
                 validation,
             },
             kept,
@@ -779,12 +762,7 @@ pub fn materialize_keyed_upsert(
     let mut out_batch = result.batch;
     if let Some(ref sk) = opts.surrogate_key {
         out_batch = crate::engine::surrogate_key::apply_surrogate_key(&out_batch, sk)
-            .with_context(|| {
-                format!(
-                    "E_RBT_SK: keyed_upsert stamp '{}' failed",
-                    sk.column
-                )
-            })?;
+            .with_context(|| format!("E_RBT_SK: keyed_upsert stamp '{}' failed", sk.column))?;
     }
     let mut stats = result.stats;
     stats.total_rows = out_batch.num_rows();
@@ -825,9 +803,9 @@ pub fn materialize_keyed_upsert(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::surrogate_key::{SkAlgo, SkEncoding, SurrogateKeyConfig};
     use arrow::array::{Int64Array, StringArray};
     use arrow::datatypes::{DataType, Field, Schema};
-    use crate::engine::surrogate_key::{SkAlgo, SkEncoding, SurrogateKeyConfig};
 
     fn batch_entities(rows: &[(&str, &str, &str)]) -> RecordBatch {
         // entity_id, attr, last_seen
@@ -1063,8 +1041,7 @@ mod tests {
 
         // Second run: update a, insert c — a/b keep SKs from registry
         let incoming2 = batch_entities(&[("a", "x2", "d2"), ("c", "z", "d2")]);
-        let (_s2, u2) =
-            materialize_keyed_upsert(&dest, &[incoming2], &cfg(), &opts, &[]).unwrap();
+        let (_s2, u2) = materialize_keyed_upsert(&dest, &[incoming2], &cfg(), &opts, &[]).unwrap();
         assert_eq!(u2.rows_inserted, 1);
         assert_eq!(u2.rows_updated, 1);
         assert_eq!(u2.rows_kept, 1); // b kept

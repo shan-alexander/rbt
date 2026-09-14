@@ -267,13 +267,13 @@ pub fn cell_to_sk_str(arr: &dyn Array, row: usize) -> Result<String> {
     if let Some(a) = arr.as_any().downcast_ref::<StringArray>() {
         return Ok(a.value(row).to_string());
     }
-    if let Some(a) = arr
-        .as_any()
-        .downcast_ref::<arrow::array::StringViewArray>()
-    {
+    if let Some(a) = arr.as_any().downcast_ref::<arrow::array::StringViewArray>() {
         return Ok(a.value(row).to_string());
     }
-    if let Some(a) = arr.as_any().downcast_ref::<arrow::array::LargeStringArray>() {
+    if let Some(a) = arr
+        .as_any()
+        .downcast_ref::<arrow::array::LargeStringArray>()
+    {
         return Ok(a.value(row).to_string());
     }
     if let Some(a) = arr.as_any().downcast_ref::<Int64Array>() {
@@ -294,7 +294,10 @@ pub fn cell_to_sk_str(arr: &dyn Array, row: usize) -> Result<String> {
     if let Some(a) = arr.as_any().downcast_ref::<arrow::array::Date32Array>() {
         return Ok(a.value(row).to_string());
     }
-    if let Some(a) = arr.as_any().downcast_ref::<arrow::array::TimestampNanosecondArray>() {
+    if let Some(a) = arr
+        .as_any()
+        .downcast_ref::<arrow::array::TimestampNanosecondArray>()
+    {
         return Ok(a.value(row).to_string());
     }
     if let Some(a) = arr.as_any().downcast_ref::<BinaryArray>() {
@@ -470,7 +473,9 @@ pub fn ensure_unknown_member(batch: &RecordBatch, cfg: &SurrogateKeyConfig) -> R
             .downcast_ref::<Int64Array>()
             .map(|a| (0..a.len()).any(|i| !a.is_null(i) && a.value(i) == 0))
             .unwrap_or(false),
-        SkAlgo::Balanced | SkAlgo::CompatMd5 | SkAlgo::Safe256 if cfg.encoding == SkEncoding::Binary => {
+        SkAlgo::Balanced | SkAlgo::CompatMd5 | SkAlgo::Safe256
+            if cfg.encoding == SkEncoding::Binary =>
+        {
             sk_col
                 .as_any()
                 .downcast_ref::<FixedSizeBinaryArray>()
@@ -498,7 +503,10 @@ fn project_to_schema(batch: &RecordBatch, target: &Schema) -> Result<RecordBatch
     for f in target.fields() {
         match batch.schema().index_of(f.name()) {
             Ok(i) => cols.push(batch.column(i).clone()),
-            Err(_) => cols.push(arrow::array::new_null_array(f.data_type(), batch.num_rows())),
+            Err(_) => cols.push(arrow::array::new_null_array(
+                f.data_type(),
+                batch.num_rows(),
+            )),
         }
     }
     RecordBatch::try_new(Arc::new(target.clone()), cols).context("E_RBT_SK: project unknown row")
@@ -565,19 +573,15 @@ pub fn expand_sk_shorthands(sql: &str, grain: &[String]) -> Result<String> {
 
     // surrogate_key('algo') / surrogate_key("algo") / rbt_surrogate_key(...)
     // only-algo form → add grain cols (no backrefs — rust regex lacks them)
-    let algo_single = regex::Regex::new(
-        r#"(?i)\b((?:rbt_)?surrogate_key)\s*\(\s*'([^']+)'\s*\)"#,
-    )
-    .expect("sk algo single-quote regex");
+    let algo_single = regex::Regex::new(r#"(?i)\b((?:rbt_)?surrogate_key)\s*\(\s*'([^']+)'\s*\)"#)
+        .expect("sk algo single-quote regex");
     out = algo_single
         .replace_all(&out, |caps: &regex::Captures| {
             format!("{}('{}', {cols})", &caps[1], &caps[2])
         })
         .into_owned();
-    let algo_double = regex::Regex::new(
-        r#"(?i)\b((?:rbt_)?surrogate_key)\s*\(\s*"([^"]+)"\s*\)"#,
-    )
-    .expect("sk algo double-quote regex");
+    let algo_double = regex::Regex::new(r#"(?i)\b((?:rbt_)?surrogate_key)\s*\(\s*"([^"]+)"\s*\)"#)
+        .expect("sk algo double-quote regex");
     out = algo_double
         .replace_all(&out, |caps: &regex::Captures| {
             format!("{}(\"{}\", {cols})", &caps[1], &caps[2])
@@ -586,8 +590,7 @@ pub fn expand_sk_shorthands(sql: &str, grain: &[String]) -> Result<String> {
 
     // sk() / rbt_sk() with empty arg list — negative lookbehind-ish: not sk_unknown
     // Match word-boundary sk( ) but not sk_unknown via explicit name.
-    let sk_empty =
-        regex::Regex::new(r"(?i)\b((?:rbt_)?sk)\s*\(\s*\)").expect("sk empty regex");
+    let sk_empty = regex::Regex::new(r"(?i)\b((?:rbt_)?sk)\s*\(\s*\)").expect("sk empty regex");
     out = sk_empty
         .replace_all(&out, |caps: &regex::Captures| {
             format!("{}({cols})", &caps[1])
@@ -608,9 +611,7 @@ fn bare_sk_call_present(sql: &str) -> bool {
 
 fn quote_ident(name: &str) -> String {
     // Simple pass-through for typical snake_case; quote if needed
-    if name
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         && name
             .chars()
             .next()
@@ -685,10 +686,7 @@ mod tests {
         b.append_value(&dig).unwrap();
         let batch = RecordBatch::try_new(
             schema,
-            vec![
-                Arc::new(StringArray::from(vec!["x"])),
-                Arc::new(b.finish()),
-            ],
+            vec![Arc::new(StringArray::from(vec!["x"])), Arc::new(b.finish())],
         )
         .unwrap();
         let cfg = SurrogateKeyConfig {

@@ -129,7 +129,8 @@ pub async fn register_bronze_sources_for_dag(
     registered: &mut HashSet<(String, String)>,
     config: &crate::core::project::RbtProjectConfig,
 ) -> Result<usize> {
-    register_bronze_sources_for_dag_scoped(ctx, dag, project_dir, registered, config, None).await
+    register_bronze_sources_for_dag_scoped(ctx, dag, project_dir, registered, config, None, None)
+        .await
 }
 
 /// Like [`register_bronze_sources_for_dag`] with an explicit run scope.
@@ -140,13 +141,21 @@ pub async fn register_bronze_sources_for_dag_scoped(
     registered: &mut HashSet<(String, String)>,
     config: &crate::core::project::RbtProjectConfig,
     scope: Option<&RunScope>,
+    adapters: Option<&crate::scan::adapter::AdapterRegistry>,
 ) -> Result<usize> {
     let mut count = 0;
     for idx in dag.graph.node_indices() {
         let node = &dag.graph[idx];
-        if let Some(n) =
-            register_bronze_for_model_scoped(ctx, node, project_dir, registered, config, scope)
-                .await?
+        if let Some(n) = register_bronze_for_model_scoped(
+            ctx,
+            node,
+            project_dir,
+            registered,
+            config,
+            scope,
+            adapters,
+        )
+        .await?
         {
             count += n;
         }
@@ -162,7 +171,7 @@ pub async fn register_bronze_for_model(
     registered: &mut HashSet<(String, String)>,
     config: &crate::core::project::RbtProjectConfig,
 ) -> Result<Option<usize>> {
-    register_bronze_for_model_scoped(ctx, node, project_dir, registered, config, None).await
+    register_bronze_for_model_scoped(ctx, node, project_dir, registered, config, None, None).await
 }
 
 /// Register bronze with optional run scope (partition binds + var templates + on_missing).
@@ -173,6 +182,7 @@ pub async fn register_bronze_for_model_scoped(
     registered: &mut HashSet<(String, String)>,
     config: &crate::core::project::RbtProjectConfig,
     scope: Option<&RunScope>,
+    adapters: Option<&crate::scan::adapter::AdapterRegistry>,
 ) -> Result<Option<usize>> {
     let Some(fm_raw) = node.frontmatter.as_ref() else {
         return Ok(None);
@@ -184,12 +194,7 @@ pub async fn register_bronze_for_model_scoped(
     let default_scope = RunScope::default();
     let scope = scope.unwrap_or(&default_scope);
     let fm_owned = crate::core::receipt::try_apply_scope_to_frontmatter(fm_raw, scope)
-        .with_context(|| {
-            format!(
-                "E_RBT_VAR: apply run scope to bronze model '{}'",
-                node.name
-            )
-        })?;
+        .with_context(|| format!("E_RBT_VAR: apply run scope to bronze model '{}'", node.name))?;
     let fm = &fm_owned;
 
     let (schema_name, table_name) = ModelDag::bronze_source_ident(node).with_context(|| {
@@ -305,16 +310,15 @@ pub async fn register_bronze_for_model_scoped(
                 config,
                 &schema_name,
                 &table_name,
+                adapters,
             )
             .await
             {
                 Ok(provider) => (provider, BronzeRegistrationMode::ScanSpillParquet),
-                Err(e) if on_missing == OnMissing::Empty && is_empty_or_missing_err(&e) => {
-                    (
-                        empty_memtable(fm, scope)?,
-                        BronzeRegistrationMode::ScanMemTable,
-                    )
-                }
+                Err(e) if on_missing == OnMissing::Empty && is_empty_or_missing_err(&e) => (
+                    empty_memtable(fm, scope)?,
+                    BronzeRegistrationMode::ScanMemTable,
+                ),
                 Err(e) => {
                     return Err(e).with_context(|| {
                         format!(
@@ -325,16 +329,15 @@ pub async fn register_bronze_for_model_scoped(
                 }
             }
         } else {
-            match scan_to_memtable(project_dir, fm, format, config).await {
+            match scan_to_memtable(project_dir, fm, format, config, adapters).await {
                 Ok(provider) => (provider, BronzeRegistrationMode::ScanMemTable),
-                Err(e) if on_missing == OnMissing::Empty && is_empty_or_missing_err(&e) => {
-                    (
-                        empty_memtable(fm, scope)?,
-                        BronzeRegistrationMode::ScanMemTable,
-                    )
-                }
+                Err(e) if on_missing == OnMissing::Empty && is_empty_or_missing_err(&e) => (
+                    empty_memtable(fm, scope)?,
+                    BronzeRegistrationMode::ScanMemTable,
+                ),
                 Err(e) => {
-                    return Err(e).with_context(|| format!("model '{}': bronze scan failed", node.name))
+                    return Err(e)
+                        .with_context(|| format!("model '{}': bronze scan failed", node.name))
                 }
             }
         }
@@ -377,7 +380,6 @@ async fn finish_register(
     inner: Arc<dyn TableProvider>,
     mode: BronzeRegistrationMode,
 ) -> Result<Option<usize>> {
-
     let meta = BronzeSourceMeta {
         model_name: node.name.clone(),
         source_schema: schema_name.clone(),
@@ -644,11 +646,21 @@ fn should_spill_to_parquet(
         )
 }
 
+fn attach_host_registry(
+    req: &mut ScanRequest,
+    adapters: Option<&crate::scan::adapter::AdapterRegistry>,
+) {
+    if let Some(reg) = adapters {
+        req.host_registry = Some(reg.clone());
+    }
+}
+
 async fn scan_to_memtable(
     project_dir: &Path,
     fm: &StagingFrontmatter,
     format: SourceFormat,
     config: &crate::core::project::RbtProjectConfig,
+    adapters: Option<&crate::scan::adapter::AdapterRegistry>,
 ) -> Result<Arc<dyn TableProvider>> {
     let mut req = ScanRequest::from_frontmatter_with_config(
         project_dir,
@@ -656,17 +668,16 @@ async fn scan_to_memtable(
         config.roots.clone(),
         &config.scan,
     )?;
+    attach_host_registry(&mut req, adapters);
     req.format = format;
     let scanner = LakeScanner::from_request(&req);
     let batches = scanner.scan(&req).await?;
     if batches.is_empty() {
         if req.allow_empty {
             let schema = fm.empty_frame_schema().unwrap_or_else(|_| {
-                Arc::new(arrow::datatypes::Schema::new(vec![arrow::datatypes::Field::new(
-                    "_empty",
-                    arrow::datatypes::DataType::Utf8,
-                    true,
-                )]))
+                Arc::new(arrow::datatypes::Schema::new(vec![
+                    arrow::datatypes::Field::new("_empty", arrow::datatypes::DataType::Utf8, true),
+                ]))
             });
             let batch = RecordBatch::new_empty(schema.clone());
             let mem = MemTable::try_new(schema, vec![vec![batch]])
@@ -697,6 +708,7 @@ async fn scan_spill_to_listing(
     config: &crate::core::project::RbtProjectConfig,
     schema_name: &str,
     table_name: &str,
+    adapters: Option<&crate::scan::adapter::AdapterRegistry>,
 ) -> Result<Arc<dyn TableProvider>> {
     let mut req = ScanRequest::from_frontmatter_with_config(
         project_dir,
@@ -704,6 +716,7 @@ async fn scan_spill_to_listing(
         config.roots.clone(),
         &config.scan,
     )?;
+    attach_host_registry(&mut req, adapters);
     req.format = format;
     let scanner = LakeScanner::from_request(&req);
 
@@ -718,12 +731,8 @@ async fn scan_spill_to_listing(
             config.scan.spill_dir
         )
     })?;
-    std::fs::create_dir_all(&spill_root).with_context(|| {
-        format!(
-            "E_RBT_BRONZE_SPILL: mkdir {}",
-            spill_root.display()
-        )
-    })?;
+    std::fs::create_dir_all(&spill_root)
+        .with_context(|| format!("E_RBT_BRONZE_SPILL: mkdir {}", spill_root.display()))?;
     let safe = format!(
         "{}__{}.parquet",
         schema_name.replace('/', "_"),
@@ -755,12 +764,7 @@ async fn scan_spill_to_listing(
     let opts = crate::materializer::MaterializeWriteOptions::from_config(&config.materialize, true);
     let stats = scanner
         .scan_spill_to_parquet(&req, &spill_path, &opts)
-        .with_context(|| {
-            format!(
-                "E_RBT_BRONZE_SPILL: spill to {}",
-                spill_path.display()
-            )
-        })?;
+        .with_context(|| format!("E_RBT_BRONZE_SPILL: spill to {}", spill_path.display()))?;
     tracing::info!(
         "Bronze {}.{} spilled {} rows ({} batches) → {}",
         schema_name,
@@ -937,22 +941,18 @@ SELECT symbol, timeframe, v FROM {{ source('bronze', 'ohlcv') }}
         let mut registered = HashSet::new();
         let cfg = crate::core::project::RbtProjectConfig::default();
         assert!(cfg.scan.spill_arrow_ipc);
-        let n = register_bronze_sources_for_dag(&ctx, &dag, temp.path(), &mut registered, &cfg)
-            .await?;
+        let n =
+            register_bronze_sources_for_dag(&ctx, &dag, temp.path(), &mut registered, &cfg).await?;
         assert_eq!(n, 1);
 
-        let spill = temp
-            .path()
-            .join(".rbt/bronze_spill/bronze__ohlcv.parquet");
+        let spill = temp.path().join(".rbt/bronze_spill/bronze__ohlcv.parquet");
         assert!(
             spill.exists(),
             "expected spill parquet at {}",
             spill.display()
         );
 
-        let df = ctx
-            .sql("SELECT COUNT(*) AS c FROM bronze.ohlcv")
-            .await?;
+        let df = ctx.sql("SELECT COUNT(*) AS c FROM bronze.ohlcv").await?;
         let batches = df.collect().await?;
         // 2 data rows
         let c = batches[0]

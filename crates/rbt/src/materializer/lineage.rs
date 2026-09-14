@@ -65,10 +65,7 @@ pub fn stamp_batch(batch: &RecordBatch, stamp: &LineageStamp) -> Result<RecordBa
 }
 
 /// Stamp schema only (for empty-frame / writer init when first batch is empty).
-pub fn stamped_schema(
-    base: &arrow::datatypes::Schema,
-    stamp: &LineageStamp,
-) -> Arc<Schema> {
+pub fn stamped_schema(base: &arrow::datatypes::Schema, stamp: &LineageStamp) -> Arc<Schema> {
     let mut fields: Vec<Field> = base.fields().iter().map(|f| f.as_ref().clone()).collect();
     let names: std::collections::HashSet<&str> =
         base.fields().iter().map(|f| f.name().as_str()).collect();
@@ -89,11 +86,8 @@ mod tests {
     #[test]
     fn stamp_adds_columns() {
         let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int64, true)]));
-        let batch = RecordBatch::try_new(
-            schema,
-            vec![Arc::new(Int64Array::from(vec![1, 2]))],
-        )
-        .unwrap();
+        let batch =
+            RecordBatch::try_new(schema, vec![Arc::new(Int64Array::from(vec![1, 2]))]).unwrap();
         let stamped = stamp_batch(
             &batch,
             &LineageStamp {

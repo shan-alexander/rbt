@@ -4,6 +4,44 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-09-14
+
+Skip identity, typed library surface, and named DAG-of-DAGs (`Pipeline` IR).
+
+### Added (RBT-L0 skip identity / ADR-010 + library surface / ADR-011)
+
+- **`latest_` = last Ok only** — `Skipped` receipts no longer overwrite the skip baseline
+  (fixes every-other-run rebuild with `write_receipt: true`).
+- **`RunScope::pipeline_id`**, **`with_identity`**, **`skip_scope_key(dag)`** — skip receipts
+  include identity vars (no `{var}` expansion) and DAG model-set hash so two graphs with
+  the same hive vars do not fight one `latest_*`.
+- **Per-node skip** when the last Ok receipt has `inputs_fp`: dirty bronze → node +
+  downstream; dirty dim output → dim + `ref()` marts; independent maps skip.
+- **`SkipPlan.nodes` / `run_models`** for host logging; `RustModel::content_id()`.
+- **`execute_independent`** — sequential DAG-of-DAGs on one engine.
+- **`rbt::prelude`**, **`RbtError`**, **`TransformationEngine::from_session`**.
+- CLI: `--pipeline-id`, `--identity KEY=VALUE`.
+- First Ok receipt **always stamps per-node `inputs_fp`** so the next run can skip
+  independent subgraphs (not only whole-DAG bronze).
+- `TransformationEngine::register_host_adapter` / `register_named_adapter` (engine-owned
+  registry; `ScanRequest.host_registry` preferred over process global).
+- Docs: [EMBEDDING.md](docs/EMBEDDING.md) skip identity; ADR-010, ADR-011.
+
+### Added (RBT-L1 named Pipeline IR / ADR-012)
+
+- **`Pipeline` / `PipelineBuilder` / `PipelineGraph`** — named DAG-of-DAGs with
+  `edge(upstream, downstream)` barriers; cycle / duplicate / unknown edge fail-closed
+  (`E_RBT_PIPELINE`). Unset `pipeline_id` defaults to the graph name.
+- **`ops::plan_pipeline_skip`** — per-graph `plan_skip` plus
+  `run(G) = !skip_self(G) || any(run(upstream))`. Downstream graphs forced by an
+  upstream run disable skip for that execution.
+- **`TransformationEngine::execute_pipeline`** — `max_inflight = 1` (default) is
+  serial on the parent engine; `> 1` runs ready graphs concurrently on **private**
+  sessions (clone rust models + engine adapters).
+- Example: [`examples/pipeline_graphs`](examples/pipeline_graphs) — dim + hourly/daily
+  facts, inflight 2, dirty hourly does not rebuild daily.
+- Docs: [ADR-012](docs/adr/ADR_012_NAMED_PIPELINE_IR.md).
+
 ## [0.12.0] — 2026-08-27
 
 First-class **surrogate keys** (RBT-A16 / ADR-009): hash SKs + durable MIISK, SQL helpers,

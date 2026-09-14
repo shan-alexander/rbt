@@ -1,8 +1,13 @@
 //! `rbt::json`: `jshift` parse-avoiding JSONL path projection, field stamping, and filter kernels.
 
-use anyhow::{anyhow, Result};
+#[cfg(feature = "jshift")]
+use anyhow::anyhow;
+use anyhow::Result;
+#[cfg(feature = "jshift")]
 use arrow::array::{ArrayRef, BooleanBuilder, Float64Builder, Int64Builder, StringBuilder};
-use arrow::datatypes::{DataType, SchemaRef};
+#[cfg(feature = "jshift")]
+use arrow::datatypes::DataType;
+use arrow::datatypes::SchemaRef;
 use arrow::record_batch::RecordBatch;
 
 pub struct JsonExtractSpec {
@@ -35,83 +40,86 @@ impl JShiftExtractor {
         }
         #[cfg(feature = "jshift")]
         {
-        let lines: Vec<&[u8]> = jsonl_bytes
-            .split(|&b| b == b'\n')
-            .map(trim_bytes) // Remove trailing \r or whitespaces
-            .filter(|line| !line.is_empty())
-            .collect();
+            let lines: Vec<&[u8]> = jsonl_bytes
+                .split(|&b| b == b'\n')
+                .map(trim_bytes) // Remove trailing \r or whitespaces
+                .filter(|line| !line.is_empty())
+                .collect();
 
-        let num_rows = lines.len();
+            let num_rows = lines.len();
 
-        // 1. Parse target paths using jshift
-        let parsed_paths: Vec<Vec<jshift::PathSegment<'_>>> = self
-            .spec
-            .paths
-            .iter()
-            .map(|p| {
-                jshift::try_parse_path(p)
-                    .map_err(|e| anyhow!("Failed to parse JSON path '{}': {:?}", p, e))
-            })
-            .collect::<Result<_>>()?;
+            // 1. Parse target paths using jshift
+            let parsed_paths: Vec<Vec<jshift::PathSegment<'_>>> = self
+                .spec
+                .paths
+                .iter()
+                .map(|p| {
+                    jshift::try_parse_path(p)
+                        .map_err(|e| anyhow!("Failed to parse JSON path '{}': {:?}", p, e))
+                })
+                .collect::<Result<_>>()?;
 
-        // 2. Initialize builders for each field in schema
-        let mut builders: Vec<Box<dyn arrow::array::ArrayBuilder>> = Vec::new();
-        for field in schema.fields() {
-            match field.data_type() {
-                DataType::Int64 => builders.push(Box::new(Int64Builder::with_capacity(num_rows))),
-                DataType::Float64 => {
-                    builders.push(Box::new(Float64Builder::with_capacity(num_rows)))
-                }
-                DataType::Boolean => {
-                    builders.push(Box::new(BooleanBuilder::with_capacity(num_rows)))
-                }
-                DataType::Utf8 | DataType::LargeUtf8 => builders.push(Box::new(
-                    StringBuilder::with_capacity(num_rows, num_rows * 16),
-                )),
-                other => anyhow::bail!(
-                    "Unsupported target Arrow data type for JSON extraction: {:?}",
-                    other
-                ),
-            }
-        }
-
-        // Map field name in schema to the index in self.spec.paths
-        let path_indices: Vec<Option<usize>> = schema
-            .fields()
-            .iter()
-            .map(|field| self.spec.paths.iter().position(|p| p == field.name()))
-            .collect();
-
-        // 3. For each JSONL line, parse target fields
-        for line in lines {
-            for (col_idx, &path_idx) in path_indices.iter().enumerate() {
-                let builder = &mut builders[col_idx];
-                let field = schema.field(col_idx);
-
-                if let Some(p_idx) = path_idx {
-                    let path = &parsed_paths[p_idx];
-                    match jshift::find_value(line, path) {
-                        Ok(val_bytes) => {
-                            append_value(builder, field.data_type(), val_bytes)?;
-                        }
-                        Err(_) => {
-                            append_null(builder, field.data_type())?;
-                        }
+            // 2. Initialize builders for each field in schema
+            let mut builders: Vec<Box<dyn arrow::array::ArrayBuilder>> = Vec::new();
+            for field in schema.fields() {
+                match field.data_type() {
+                    DataType::Int64 => {
+                        builders.push(Box::new(Int64Builder::with_capacity(num_rows)))
                     }
-                } else {
-                    append_null(builder, field.data_type())?;
+                    DataType::Float64 => {
+                        builders.push(Box::new(Float64Builder::with_capacity(num_rows)))
+                    }
+                    DataType::Boolean => {
+                        builders.push(Box::new(BooleanBuilder::with_capacity(num_rows)))
+                    }
+                    DataType::Utf8 | DataType::LargeUtf8 => builders.push(Box::new(
+                        StringBuilder::with_capacity(num_rows, num_rows * 16),
+                    )),
+                    other => anyhow::bail!(
+                        "Unsupported target Arrow data type for JSON extraction: {:?}",
+                        other
+                    ),
                 }
             }
-        }
 
-        // 4. Construct arrays and RecordBatch
-        let arrays: Vec<ArrayRef> = builders.into_iter().map(|mut b| b.finish()).collect();
-        let batch = RecordBatch::try_new(schema, arrays)?;
-        Ok(batch)
+            // Map field name in schema to the index in self.spec.paths
+            let path_indices: Vec<Option<usize>> = schema
+                .fields()
+                .iter()
+                .map(|field| self.spec.paths.iter().position(|p| p == field.name()))
+                .collect();
+
+            // 3. For each JSONL line, parse target fields
+            for line in lines {
+                for (col_idx, &path_idx) in path_indices.iter().enumerate() {
+                    let builder = &mut builders[col_idx];
+                    let field = schema.field(col_idx);
+
+                    if let Some(p_idx) = path_idx {
+                        let path = &parsed_paths[p_idx];
+                        match jshift::find_value(line, path) {
+                            Ok(val_bytes) => {
+                                append_value(builder, field.data_type(), val_bytes)?;
+                            }
+                            Err(_) => {
+                                append_null(builder, field.data_type())?;
+                            }
+                        }
+                    } else {
+                        append_null(builder, field.data_type())?;
+                    }
+                }
+            }
+
+            // 4. Construct arrays and RecordBatch
+            let arrays: Vec<ArrayRef> = builders.into_iter().map(|mut b| b.finish()).collect();
+            let batch = RecordBatch::try_new(schema, arrays)?;
+            Ok(batch)
         } // cfg jshift
     }
 }
 
+#[cfg(feature = "jshift")]
 fn trim_bytes(mut s: &[u8]) -> &[u8] {
     while !s.is_empty() && (s[0] == b' ' || s[0] == b'\t' || s[0] == b'\r' || s[0] == b'\n') {
         s = &s[1..];
@@ -127,6 +135,7 @@ fn trim_bytes(mut s: &[u8]) -> &[u8] {
     s
 }
 
+#[cfg(feature = "jshift")]
 fn unescape_json_string(val_bytes: &[u8]) -> Result<String> {
     if val_bytes.len() >= 2 && val_bytes[0] == b'"' && val_bytes[val_bytes.len() - 1] == b'"' {
         let inner = &val_bytes[1..val_bytes.len() - 1];
@@ -162,6 +171,7 @@ fn unescape_json_string(val_bytes: &[u8]) -> Result<String> {
     }
 }
 
+#[cfg(feature = "jshift")]
 fn append_value(
     builder: &mut Box<dyn arrow::array::ArrayBuilder>,
     data_type: &DataType,
@@ -214,6 +224,7 @@ fn append_value(
     Ok(())
 }
 
+#[cfg(feature = "jshift")]
 fn append_null(
     builder: &mut Box<dyn arrow::array::ArrayBuilder>,
     data_type: &DataType,

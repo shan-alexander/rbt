@@ -37,8 +37,8 @@ use arrow::array::{Array, ArrayRef, StringArray};
 use arrow::datatypes::{DataType, Field, FieldRef};
 use datafusion::common::{exec_err, plan_err, Result as DfResult, ScalarValue};
 use datafusion::logical_expr::{
-    ColumnarValue, ReturnFieldArgs, ScalarFunctionArgs, ScalarFunctionImplementation,
-    ScalarUDF, ScalarUDFImpl, Signature, Volatility, create_udf,
+    create_udf, ColumnarValue, ReturnFieldArgs, ScalarFunctionArgs, ScalarFunctionImplementation,
+    ScalarUDF, ScalarUDFImpl, Signature, Volatility,
 };
 use datafusion::prelude::SessionContext;
 use std::any::Any;
@@ -161,10 +161,7 @@ fn scalar_utf8_at(arr: &ArrayRef, i: usize) -> datafusion::error::Result<String>
     if let Some(a) = arr.as_any().downcast_ref::<StringArray>() {
         return Ok(a.value(i).to_string());
     }
-    if let Some(a) = arr
-        .as_any()
-        .downcast_ref::<arrow::array::StringViewArray>()
-    {
+    if let Some(a) = arr.as_any().downcast_ref::<arrow::array::StringViewArray>() {
         return Ok(a.value(i).to_string());
     }
     if let Some(a) = arr
@@ -241,14 +238,10 @@ fn parse_algo_scalar(v: &ScalarValue) -> DfResult<SkAlgo> {
             }
             Ok(algo)
         }
-        ScalarValue::Utf8(None)
-        | ScalarValue::LargeUtf8(None)
-        | ScalarValue::Utf8View(None) => {
+        ScalarValue::Utf8(None) | ScalarValue::LargeUtf8(None) | ScalarValue::Utf8View(None) => {
             plan_err!("E_RBT_SK: surrogate_key algo argument must be a non-null string literal")
         }
-        other => plan_err!(
-            "E_RBT_SK: surrogate_key algo must be Utf8 literal, got {other}"
-        ),
+        other => plan_err!("E_RBT_SK: surrogate_key algo must be Utf8 literal, got {other}"),
     }
 }
 
@@ -333,9 +326,7 @@ impl ScalarUDFImpl for SurrogateKeyUdf {
     }
     fn return_field_from_args(&self, args: ReturnFieldArgs) -> DfResult<FieldRef> {
         if args.arg_fields.len() < 2 {
-            return plan_err!(
-                "E_RBT_SK: surrogate_key(algo, col, …) needs algo + ≥1 grain column"
-            );
+            return plan_err!("E_RBT_SK: surrogate_key(algo, col, …) needs algo + ≥1 grain column");
         }
         let algo = match args.scalar_arguments.first().copied().flatten() {
             Some(sv) => parse_algo_scalar(sv)?,

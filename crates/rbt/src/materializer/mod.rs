@@ -12,33 +12,33 @@ pub mod stream;
 pub mod upsert;
 pub mod wap;
 
+pub use alias::{
+    alias_ref_path, is_alias_materialization, looks_like_identity_sql, materialize_alias,
+    read_alias_sidecar, resolve_alias_upstream, upstream_lake_path, AliasPublishMode, AliasSidecar,
+};
 #[cfg(feature = "iceberg")]
 pub use iceberg_catalog::{
     verify_iceberg_catalog_table, write_iceberg_catalog_batches, write_iceberg_catalog_stream,
     IcebergCatalogOptions, IcebergCatalogWriteStats,
-};
-pub use alias::{
-    alias_ref_path, is_alias_materialization, looks_like_identity_sql, materialize_alias,
-    read_alias_sidecar, resolve_alias_upstream, upstream_lake_path, AliasPublishMode, AliasSidecar,
 };
 pub use incremental::{
     clear_incremental_parts, consolidate_parts_to_parquet, file_content_fp, hive_part_rel_path,
     incremental_ref_path, load_manifest, materialize_incremental_append_stream,
     materialize_scoped_replace_stream, materialize_scoped_replace_stream_with,
     materialize_table_parts_only_stream, merge_manifest_upsert_part, parquet_footer_stats,
-    part_is_clean, parts_dir_for_parquet, resolve_part_keys, resolve_parts_layout,
-    scoped_part_rel_path, scope_part_id, table_layout_root, uses_parts_directory, ColumnStats,
+    part_is_clean, parts_dir_for_parquet, resolve_part_keys, resolve_parts_layout, scope_part_id,
+    scoped_part_rel_path, table_layout_root, uses_parts_directory, ColumnStats,
     IncrementalManifest, PartMeta, PartsLayout, ScopedPartPublish,
-};
-pub use upsert::{
-    materialize_keyed_upsert, upsert_batches, UpsertConfig, UpsertResult, UpsertStats,
-    DEFAULT_UPSERT_MAX_ROWS,
 };
 pub use lineage::{stamp_batch, stamped_schema, LineageStamp};
 pub use stream::{
     atomic_publish, load_parquet_batches, materialize_stream, partial_path_for,
-    write_empty_parquet, write_parquet_batches_atomic, write_parquet_stream, MaterializeWriteOptions,
-    StreamWriteStats,
+    write_empty_parquet, write_parquet_batches_atomic, write_parquet_stream,
+    MaterializeWriteOptions, StreamWriteStats,
+};
+pub use upsert::{
+    materialize_keyed_upsert, upsert_batches, UpsertConfig, UpsertResult, UpsertStats,
+    DEFAULT_UPSERT_MAX_ROWS,
 };
 pub use wap::{new_wap_run_id, wap_publish, WapAuditLog, WapModelPaths, WapPhase};
 

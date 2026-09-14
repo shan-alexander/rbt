@@ -39,7 +39,7 @@ parquet = { version = "58.0", features = ["arrow"] }
 datafusion = { version = "53.1" }
 
 [workspace.dependencies.rbt-datalake]
-version = "0.9"
+version = "0.13"
 default-features = false
 features = ["sql", "parquet"]
 # add "jshift", "iceberg", "cli" only where needed
@@ -75,10 +75,10 @@ cargo tree -p your-dag-crate -i arrow | head
 
 ```toml
 # Full product (CLI + Iceberg + jshift) — default
-rbt-datalake = "0.9"
+rbt-datalake = "0.13"
 
 # Embed / lake worker
-rbt-datalake = { version = "0.9", default-features = false, features = ["sql", "parquet"] }
+rbt-datalake = { version = "0.13", default-features = false, features = ["sql", "parquet"] }
 ```
 
 | Feature | Default | Role |
@@ -94,9 +94,12 @@ rbt-datalake = { version = "0.9", default-features = false, features = ["sql", "
 | Need | API |
 |------|-----|
 | Programmatic DAG | `DagBuilder`, `ModelSpec` |
-| Skip decision | `ops::plan_skip` / `stage_plan_skip` |
+| Named DAG-of-DAGs | `Pipeline`, `PipelineBuilder`, `execute_pipeline`, `plan_pipeline_skip` |
+| Skip decision | `ops::plan_skip` / `plan_pipeline_skip` / `stage_plan_skip` |
+| Typed errors | `RbtError` (`code()`, downcast from `anyhow`) |
+| Host session | `TransformationEngine::from_session` / `session` / `into_session` |
 | Stage re-entry | `stage_register_bronze`, `stage_execute_tiers`, `stage_write_receipt` |
-| Bronze formats | `register_host_adapter`, `register_named_adapter` |
+| Bronze formats | `engine.register_host_adapter`, `register_named_adapter` |
 | UDFs | `UdfPack`, `RbtEngineBuilder::with_udf_pack` |
 | Design B Rust models | `RustModel`, `ModelSpec::rust`, `with_rust_model` |
 
@@ -188,6 +191,70 @@ ModelSpec::sql("stg_x", "...").catalog_prefix("rbt")  // needs dual-register or 
 ```
 
 File-based projects still use their project compiler / template engine prefix independently.
+
+## Skip identity (ADR-010)
+
+`plan_skip` / `--skip-if-match` are **pipeline skip**, not dbt per-model incremental.
+
+| Fact | Meaning |
+|------|---------|
+| Whole-DAG skip | If every node is clean, `models_executed = 0`. Otherwise dirty nodes + downstream run. |
+| `skip_scope_key` | vars + **identity** + **`pipeline_id`** + **DAG model-set hash**. Same vars + different `--select` / `DagBuilder` subset do **not** share `latest_*`. |
+| Fingerprint inputs | Scan-contract bronze files + **upstream output** `path_stat` + `contract_version` + optional Design B `content_id` |
+| `latest_` | Last **`Ok`** receipt only. A `Skipped` run writes `{run_id}.json` but does not evict the baseline. |
+| Identity vars | `RunScope::with_identity` / `--identity KEY=VALUE` — skip salt that **never** expands `{key}` in paths. Do not reuse names you put in `scan_path`. |
+| `pipeline_id` | `RunScope::with_pipeline_id` / `--pipeline-id` for named graphs (`facts_hourly`). |
+| Design B | `RustModel::content_id()` (or `with_model_content_id`) so a formula change invalidates skip without a contract bump. |
+
+```rust
+use rbt::prelude::*;
+
+let hourly = RunScope::new()
+    .with_var("entity", "a.com")
+    .with_pipeline_id("facts_hourly")
+    .with_identity("slice", "hourly")?; // not expanded in {slice} paths
+hourly.skip_if_fingerprint_match = true;
+
+let plan = ops::plan_skip(&dag, project, &cfg, &hourly)?;
+if plan.should_skip {
+    // whole graph clean
+} else {
+    for n in &plan.nodes {
+        println!("{} run={} {}", n.name, n.should_run, n.reason);
+    }
+}
+```
+
+`TransformationEngine::execute_independent(&[(dag_a, scope_a), (dag_b, scope_b)], …)` runs unnamed jobs **sequentially** on one engine (disjoint write paths).
+
+Named DAG-of-DAGs (ADR-012):
+
+```rust
+use rbt::prelude::*;
+
+let pipeline = Pipeline::builder("medallion")
+    .graph(PipelineGraph::new("dim_daily", dim_dag).with_scope(dim_scope))
+    .graph(PipelineGraph::new("fact_hourly", hourly_dag).with_scope(hourly_scope))
+    .graph(PipelineGraph::new("fact_daily", daily_dag).with_scope(daily_scope))
+    .edge("dim_daily", "fact_hourly")
+    .edge("dim_daily", "fact_daily")
+    .max_inflight(2) // default 1 = serial on the parent engine
+    .build()?;
+
+let plan = plan_pipeline_skip(&pipeline, project, &cfg)?;
+// run(G) = !skip_self(G) || any(run(upstream))
+let summary = engine
+    .execute_pipeline(&pipeline, project, output, &cfg)
+    .await?;
+```
+
+`max_inflight > 1` uses **private** DataFusion sessions (clone Design B models + engine adapters). Host ScalarUDFs on the parent session are not copied. Disjoint write paths remain the host's obligation (`PipelineGraph::with_output_dir` or per-model `output_path`). Showcase: `examples/pipeline_graphs`.
+
+Bronze adapters: prefer `engine.register_host_adapter` / `register_named_adapter`. Those install on the engine (`ScanRequest.host_registry`) and still seed the process-global registry for `LakeScanner` without an engine.
+
+RBT-C partition WorkUnits (`--jobs`, `execute_partition`) multiply this; they do **not** replace skip identity.
+
+Prefer `use rbt::prelude::*`. Typed errors: `rbt::RbtError` (`code()`, downcast from `anyhow`). Host-owned DataFusion: `TransformationEngine::from_session(ctx)`.
 
 ## Anti-patterns
 

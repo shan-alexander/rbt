@@ -17,7 +17,7 @@
 //! **Library**
 //! ```toml
 //! [dependencies]
-//! rbt-datalake = "0.12"
+//! rbt-datalake = "0.13"
 //! ```
 //!
 //! ## Quick start (library)
@@ -67,7 +67,7 @@
 //! ## Embed profile
 //!
 //! ```toml
-//! rbt-datalake = { version = "0.12", default-features = false, features = ["sql", "parquet"] }
+//! rbt-datalake = { version = "0.13", default-features = false, features = ["sql", "parquet"] }
 //! # optional: "iceberg", "jshift", "cli"
 //! ```
 //!
@@ -108,11 +108,16 @@
 //! [`RbtEngineBuilder::with_rust_model`], place with [`ModelSpec::rust`]. Same materializer
 //! and `ref()` path as SQL (table, keyed_upsert, scoped_replace, incremental_append).
 //!
-//! Lake helpers: [`ops`] (`plan_skip`, `stage_model_spec`, `upsert_registry`).
+//! Lake helpers: [`ops`] (`plan_skip`, `plan_pipeline_skip`, `stage_model_spec`, `upsert_registry`).
+//! Named DAG-of-DAGs: [`Pipeline`] / [`PipelineBuilder`] (`max_inflight`, ADR-012).
 //! Pipeline stages: [`TransformationEngine::stage_register_bronze`],
 //! [`TransformationEngine::stage_execute_tiers`], [`stage_write_receipt`].
 //! Bronze adapters: [`BronzeAdapter`], [`register_host_adapter`], [`register_named_adapter`].
 //! See also: [EMBEDDING.md](https://github.com/shan-alexander/rbt/blob/main/docs/EMBEDDING.md).
+//! Prefer [`prelude`] in new embeds. Skip identity: [`RunScope::skip_scope_key`],
+//! [`RunScope::with_identity`], [`RunScope::with_pipeline_id`] (ADR-010). Named graphs:
+//! [`TransformationEngine::execute_pipeline`]. Typed errors: [`RbtError`]. Host-owned
+//! session: [`TransformationEngine::from_session`].
 //!
 //! ## Run scope (A1)
 //!
@@ -120,100 +125,108 @@
 //! `with_var_multi` bind hive **IN** filters. Showcase:
 //! `examples/a1_multi_value_scope`.
 
-#![doc(html_root_url = "https://docs.rs/rbt-datalake/0.10.1")]
+#![doc(html_root_url = "https://docs.rs/rbt-datalake/0.13.0")]
 
 pub mod core;
 pub mod engine;
+pub mod error;
 pub mod json;
 pub mod materializer;
 pub mod measure;
 pub mod ops;
+pub mod prelude;
 pub mod scan;
 pub mod testing;
 
 // --- Public API (stable surface for library users) ---------------------------
 
 pub use core::{
-    apply_scope_to_frontmatter, bronze_fingerprint, contract_diff_to_bronze_diagnostics,
-    effective_contract_version, expand_braced_vars, fingerprints_match_for_skip,
-    model_has_test_contract, parse_fingerprint_prefix, parse_logical_dtype, parse_select_spec,
-    resolve_scan_path, run_contract_diff, scan_path_exists, strip_contract_prefix,
-    try_apply_scope_to_frontmatter, AcceptedValuesEntry, BronzeCheckMode, BronzeDiagnostic,
-    BronzeValidationReport, ColumnMeta, ContractDiffColumn, ContractDiffReport, ContractsConfig,
-    ConsolidatePolicy, DagBuilder, DependencyRef, DiagnosticSeverity, EnumContract, EnumProbe,
-    FingerprintAlgo, FingerprintConfig, FingerprintMode, IcebergConfig, IcebergWriteMode,
-    Materialization, MaterializeConfig, MaterializeMode, ModelDag, ModelKind, ModelLayer, ModelNode,
-    ModelRole, ModelRunResult, ModelSpec, ModelTests,
-    OnMissing, OnNewPolicy, OutputFormat, PathGlobSet, ProjectLoadMode, RbtProjectConfig,
-    RbtTemplateEngine, RefBackend, RefStrategy, RelationshipTest, RunReceipt, RunScope, RunStatus,
-    ScanConfig, ScopeValue, SelectMode, SelectToken, SourceFormat, SqlModelParser,
-    StagingFrontmatter, DEFAULT_MAX_ROW_GROUP_BYTES, DEFAULT_MAX_ROW_GROUP_ROWS,
-    DEFAULT_MEMTABLE_MAX_ROWS, DEFAULT_MULTI_VAR_LIMIT, DEFAULT_PROTOBUF_MAX_PAYLOAD_BYTES,
-    SUPPORTED_LOGICAL_DTYPES, align_batches_to_declared, declared_schema_for_frontmatter,
-    empty_batch_for_frontmatter, ensure_declared_columns, merge_stream_and_declared,
-    try_declared_schema, run_doctor, DoctorFinding, DoctorReport, DoctorSeverity, ErrorReport,
-    ConcurrencyConfig, ExecutionConfig, ExecutionStrategy, ExecutionPlan, ParallelContract,
-    PartRef, WorkUnit, classify_parallel_contract, enrich_plan_from_manifests,
-    expand_partition_bindings, plan_execution, scope_for_unit,
+    align_batches_to_declared, apply_scope_to_frontmatter, artifact_fingerprint,
+    bronze_fingerprint, classify_parallel_contract, contract_diff_to_bronze_diagnostics,
+    declared_schema_for_frontmatter, effective_contract_version, empty_batch_for_frontmatter,
+    enrich_plan_from_manifests, ensure_declared_columns, expand_braced_vars,
+    expand_partition_bindings, fingerprints_match_for_skip, merge_stream_and_declared,
+    model_has_test_contract, node_inputs_fingerprint, parse_fingerprint_prefix,
+    parse_logical_dtype, parse_select_spec, plan_execution, resolve_scan_path, run_contract_diff,
+    run_doctor, scan_path_exists, scope_for_unit, strip_contract_prefix,
+    try_apply_scope_to_frontmatter, try_declared_schema, AcceptedValuesEntry, BronzeCheckMode,
+    BronzeDiagnostic, BronzeValidationReport, ColumnMeta, ConcurrencyConfig, ConsolidatePolicy,
+    ContractDiffColumn, ContractDiffReport, ContractsConfig, DagBuilder, DependencyRef,
+    DiagnosticSeverity, DoctorFinding, DoctorReport, DoctorSeverity, EnumContract, EnumProbe,
+    ErrorReport, ExecutionConfig, ExecutionPlan, ExecutionStrategy, FingerprintAlgo,
+    FingerprintConfig, FingerprintMode, IcebergConfig, IcebergWriteMode, Materialization,
+    MaterializeConfig, MaterializeMode, ModelDag, ModelKind, ModelLayer, ModelNode, ModelRole,
+    ModelRunResult, ModelSpec, ModelTests, OnMissing, OnNewPolicy, OutputFormat, ParallelContract,
+    PartRef, PathGlobSet, Pipeline, PipelineBuilder, PipelineGraph, ProjectLoadMode,
+    RbtProjectConfig, RbtTemplateEngine, RefBackend, RefStrategy, RelationshipTest, RunReceipt,
+    RunScope, RunStatus, ScanConfig, ScopeValue, SelectMode, SelectToken, SourceFormat,
+    SqlModelParser, StagingFrontmatter, WorkUnit, DEFAULT_MAX_ROW_GROUP_BYTES,
+    DEFAULT_MAX_ROW_GROUP_ROWS, DEFAULT_MEMTABLE_MAX_ROWS, DEFAULT_MULTI_VAR_LIMIT,
+    DEFAULT_PROTOBUF_MAX_PAYLOAD_BYTES, SUPPORTED_LOGICAL_DTYPES,
 };
 
-pub use engine::{
-    register_bronze_for_model, register_bronze_for_model_scoped, register_bronze_sources_for_dag,
-    register_bronze_sources_for_dag_scoped, BronzeRegistrationMode, BronzeSourceMeta,
-    BronzeTableProvider, DagExecutionSummary, PreviewResult, RbtEngineBuilder,
-    TransformationEngine,
-};
+/// Re-export for Design B implementors: `#[async_trait] impl RustModel for …`.
+pub use async_trait::async_trait;
 pub use engine::rust_model::{
     batches_to_stream, build_partition_input, empty_batch_for_schema, is_partition_not_implemented,
     schema_from_fields, validate_batches_schema, PartitionInput, PartitionKey, RustModel,
     RustModelContext, RustModelOutput, RustModelRegistry,
 };
-/// Re-export for Design B implementors: `#[async_trait] impl RustModel for …`.
-pub use async_trait::async_trait;
-pub use engine::udf::{
-    register_builtin_udfs, register_scalar_udf, register_udf_pack, UdfPack, BUILTIN_UDF_NAMES,
+pub use engine::sk_registry::{
+    assign_miisk_column, default_registry_path, grain_key, SkRegistry, MIISK_FIRST_SK,
 };
 pub use engine::surrogate_key::{
     apply_surrogate_key, expand_sk_shorthands, hash_batch_columns, hash_grain_fields,
     stamp_batch_sk, unknown_array, unknown_digest, SkAlgo, SkEncoding, SurrogateKeyConfig,
     SK_DOMAIN_PREFIX, SK_NULL_TOKEN,
 };
-pub use engine::sk_registry::{
-    assign_miisk_column, default_registry_path, grain_key, SkRegistry, MIISK_FIRST_SK,
+pub use engine::udf::{
+    register_builtin_udfs, register_scalar_udf, register_udf_pack, UdfPack, BUILTIN_UDF_NAMES,
+};
+pub use engine::{
+    register_bronze_for_model, register_bronze_for_model_scoped, register_bronze_sources_for_dag,
+    register_bronze_sources_for_dag_scoped, BronzeRegistrationMode, BronzeSourceMeta,
+    BronzeTableProvider, DagExecutionSummary, GraphExecutionSummary, PipelineExecutionSummary,
+    PreviewResult, RbtEngineBuilder, TransformationEngine,
 };
 
 pub use materializer::{
     alias_ref_path, clear_incremental_parts, consolidate_parts_to_parquet, incremental_ref_path,
     looks_like_identity_sql, materialize_alias, materialize_incremental_append_stream,
     materialize_keyed_upsert, materialize_scoped_replace_stream,
-    materialize_scoped_replace_stream_with, materialize_table_parts_only_stream, materialize_stream,
-    merge_manifest_upsert_part, new_wap_run_id, part_is_clean, parts_dir_for_parquet,
-    read_alias_sidecar, resolve_alias_upstream, resolve_part_keys, resolve_parts_layout,
-    scoped_part_rel_path, scope_part_id, sibling_iceberg_dir, stamp_batch, table_layout_root,
-    upsert_batches, upstream_lake_path, uses_parts_directory, wap_publish, write_iceberg_fs_table,
-    write_parquet_stream, AliasPublishMode, AliasSidecar, ColumnStats, IncrementalManifest,
-    LineageStamp, MaterializeWriteOptions, MultiFormatWriter, PartMeta, PartsLayout,
-    ScopedPartPublish, StreamWriteStats, UpsertConfig, UpsertResult,
-    UpsertStats, WapAuditLog, WapMaterializer, WapModelPaths, WapPhase, WapStatus,
-    DEFAULT_UPSERT_MAX_ROWS,
+    materialize_scoped_replace_stream_with, materialize_stream,
+    materialize_table_parts_only_stream, merge_manifest_upsert_part, new_wap_run_id, part_is_clean,
+    parts_dir_for_parquet, read_alias_sidecar, resolve_alias_upstream, resolve_part_keys,
+    resolve_parts_layout, scope_part_id, scoped_part_rel_path, sibling_iceberg_dir, stamp_batch,
+    table_layout_root, upsert_batches, upstream_lake_path, uses_parts_directory, wap_publish,
+    write_iceberg_fs_table, write_parquet_stream, AliasPublishMode, AliasSidecar, ColumnStats,
+    IncrementalManifest, LineageStamp, MaterializeWriteOptions, MultiFormatWriter, PartMeta,
+    PartsLayout, ScopedPartPublish, StreamWriteStats, UpsertConfig, UpsertResult, UpsertStats,
+    WapAuditLog, WapMaterializer, WapModelPaths, WapPhase, WapStatus, DEFAULT_UPSERT_MAX_ROWS,
 };
 #[cfg(feature = "iceberg")]
 pub use materializer::{
     verify_iceberg_catalog_table, write_iceberg_catalog_batches, IcebergCatalogOptions,
     IcebergCatalogWriteStats,
 };
-pub use scan::parts::{is_parts_directory, list_part_files, PartsManifest};
 pub use measure::{
     default_report_path, list_scenarios, run_measure_scenario, write_measure_report, MeasureReport,
-    ModeCompare, SCENARIO_COMPLEX_BRONZE, SCENARIO_CONCURRENT_TIER_VS_SERIAL,
-    SCENARIO_ENTITY_REGISTRY_UPSERT, SCENARIO_INCREMENTAL_APPEND, SCENARIO_MULTI_VALUE_IN_VS_FANOUT,
-    SCENARIO_SMOKE_PIPELINE, SCENARIO_STREAM_VS_COLLECT, SCENARIO_VALIDATE_DX,
-    SCENARIO_WHALE_SYNTHETIC, DEFAULT_WHALE_PARTS, DEFAULT_WHALE_ROWS,
+    ModeCompare, DEFAULT_WHALE_PARTS, DEFAULT_WHALE_ROWS, SCENARIO_COMPLEX_BRONZE,
+    SCENARIO_CONCURRENT_TIER_VS_SERIAL, SCENARIO_ENTITY_REGISTRY_UPSERT,
+    SCENARIO_INCREMENTAL_APPEND, SCENARIO_MULTI_VALUE_IN_VS_FANOUT, SCENARIO_SMOKE_PIPELINE,
+    SCENARIO_STREAM_VS_COLLECT, SCENARIO_VALIDATE_DX, SCENARIO_WHALE_SYNTHETIC,
 };
+pub use scan::parts::{is_parts_directory, list_part_files, PartsManifest};
 
+pub use engine::stages::{
+    expand_model_selection, stage_plan_skip, stage_write_receipt, ExecuteTiersOptions,
+    PipelineStage, ReceiptWriteArgs, StageExecuteResult,
+};
+pub use error::RbtError;
 pub use json::{JShiftExtractor, JsonExtractSpec};
 pub use ops::{
-    keyed_upsert_model_spec, plan_skip, stage_model_spec, upsert_registry, SkipPlan,
+    keyed_upsert_model_spec, plan_pipeline_skip, plan_skip, stage_model_spec, upsert_registry,
+    GraphSkipPlan, NodeSkipPlan, PipelineSkipPlan, SkipPlan,
 };
 pub use scan::adapter::{
     adapter_for, adapter_for_name, builtin_adapters, clear_host_adapters, read_with_adapter,
@@ -221,10 +234,6 @@ pub use scan::adapter::{
     BronzeAdapter, NamedBronzeAdapter, ResolvedAdapter,
 };
 pub use scan::{parse_hive_partitions, LakeScanner, ScanFileOrder, ScanRequest};
-pub use engine::stages::{
-    expand_model_selection, stage_plan_skip, stage_write_receipt, ExecuteTiersOptions,
-    PipelineStage, ReceiptWriteArgs, StageExecuteResult,
-};
 // parts re-exported above
 
 pub use testing::{
@@ -239,10 +248,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 // Prefer `rbt::arrow` / `rbt::datafusion` in embedders to avoid dual-linking.
 /// Re-export of the [arrow] crate used by this build.
 pub use arrow;
-/// Re-export of [parquet] aligned with [`arrow`].
-pub use parquet;
 /// Re-export of [datafusion] (SQL engine).
 pub use datafusion;
 #[cfg(feature = "iceberg")]
 /// Re-export of [iceberg] when feature `iceberg` is enabled.
 pub use iceberg;
+/// Re-export of [parquet] aligned with [`arrow`].
+pub use parquet;

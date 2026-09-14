@@ -35,8 +35,8 @@ Not a full architecture review—signal for embedders and implementers.
 | **Package `rbt-datalake` / import `rbt`** | Discoverability tax | Document; optional thin `rbt` re-export crate later |
 | **`sql` / `parquet` features are markers** | Do not yet strip DF/Parquet from compile | Real split only if compile times force it |
 | **Clone-heavy DAG nodes** | `ModelNode` cloned into graph + map | Accept for IR size today; pool later if hot |
-| **`anyhow` at public boundaries** | Embedders cannot match on typed errors easily | Gradual `thiserror` public enum for stable codes |
-| **Global `SessionContext` ownership** | Hosts that already own DF context must re-register | Future: `from_session(ctx)` constructor |
+| **`anyhow` at public boundaries** | Embedders cannot match on typed errors easily | **ADR-011:** `RbtError` + downcast; gradual conversion |
+| **Global `SessionContext` ownership** | Hosts that already own DF context must re-register | **ADR-011:** `from_session` / `session` / `into_session` |
 
 ## Patterns we deliberately use (not antipatterns)
 
