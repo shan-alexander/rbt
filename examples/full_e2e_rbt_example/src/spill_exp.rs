@@ -69,7 +69,7 @@ pub fn run_spill_experiment(project: &Path, jobs: usize) -> Result<()> {
             part_bytes += sz;
         }
     } else {
-        use std::sync::atomic::{AtomicUsize, AtomicU64, Ordering};
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
         use std::sync::Arc;
         let rows_a = Arc::new(AtomicUsize::new(0));
         let batches_a = Arc::new(AtomicUsize::new(0));
@@ -198,9 +198,7 @@ pub fn land_parquet_bronze_from_arrow(project: &Path, jobs: usize) -> Result<()>
     let mut rows = 0usize;
 
     let write_one = |sym: &str| -> Result<usize> {
-        let dest_dir = bronze_pq
-            .join(format!("symbol={sym}"))
-            .join("timeframe=1m");
+        let dest_dir = bronze_pq.join(format!("symbol={sym}")).join("timeframe=1m");
         std::fs::create_dir_all(&dest_dir)?;
         let dest = dest_dir.join("data.parquet");
         let mut req = base_req(project);
@@ -237,9 +235,7 @@ pub fn land_parquet_bronze_from_arrow(project: &Path, jobs: usize) -> Result<()>
             handles.push(std::thread::spawn(move || -> Result<()> {
                 let opts = MaterializeWriteOptions::default();
                 for sym in c {
-                    let dest_dir = bronze_pq
-                        .join(format!("symbol={sym}"))
-                        .join("timeframe=1m");
+                    let dest_dir = bronze_pq.join(format!("symbol={sym}")).join("timeframe=1m");
                     std::fs::create_dir_all(&dest_dir)?;
                     let dest = dest_dir.join("data.parquet");
                     let mut req = base_req(&project);

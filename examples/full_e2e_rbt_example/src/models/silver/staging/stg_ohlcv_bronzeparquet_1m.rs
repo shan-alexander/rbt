@@ -26,8 +26,7 @@ pub struct StgOhlcvBronzeparquet1m;
 pub fn scan_frontmatter() -> StagingFrontmatter {
     StagingFrontmatter {
         description: Some(
-            "Deduped 1m OHLCV from Parquet hive bronze (recommended landing; DF listing)."
-                .into(),
+            "Deduped 1m OHLCV from Parquet hive bronze (recommended landing; DF listing).".into(),
         ),
         context: Some(
             "Equal scope to Arrow stg when lander is 1m-only for the same symbols. \

@@ -11,8 +11,8 @@ use super::ta_kernels::{enrich_batches, indicators_schema};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use rbt::{
-    batches_to_stream, ParallelContract, PartitionInput, PartitionKey, RustModel,
-    RustModelContext, RustModelOutput, StagingFrontmatter,
+    batches_to_stream, ParallelContract, PartitionInput, PartitionKey, RustModel, RustModelContext,
+    RustModelOutput, StagingFrontmatter,
 };
 
 /// DAG / registry name — must match Design A and gold OBT ref.
@@ -25,8 +25,7 @@ pub struct TfIndicators1m;
 pub fn partition_frontmatter() -> StagingFrontmatter {
     StagingFrontmatter {
         description: Some(
-            "Design B: 1m OHLCV + finance-solution SMA/EMA/RSI (partition-local by symbol)."
-                .into(),
+            "Design B: 1m OHLCV + finance-solution SMA/EMA/RSI (partition-local by symbol).".into(),
         ),
         partition_by: Some(vec!["symbol".into()]),
         part_key: Some(vec!["symbol".into()]),
