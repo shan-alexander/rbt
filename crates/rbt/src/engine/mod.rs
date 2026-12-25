@@ -57,7 +57,7 @@ pub use bronze::{
 pub use pipeline::{GraphExecutionSummary, PipelineExecutionSummary};
 
 /// Execution metric summary for a executed model DAG.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct DagExecutionSummary {
     pub models_executed: usize,
     pub total_rows_produced: usize,
@@ -71,22 +71,6 @@ pub struct DagExecutionSummary {
     pub model_results: Vec<ModelRunResult>,
 }
 
-impl Default for DagExecutionSummary {
-    fn default() -> Self {
-        Self {
-            models_executed: 0,
-            total_rows_produced: 0,
-            bronze_sources_registered: 0,
-            skipped: false,
-            skip_reason: None,
-            bronze_fingerprint: None,
-            run_id: None,
-            receipt_path: None,
-            model_results: Vec::new(),
-        }
-    }
-}
-
 /// Result of `preview` — limited rows from one model without materializing it.
 #[derive(Debug, Clone)]
 pub struct PreviewResult {
@@ -97,6 +81,9 @@ pub struct PreviewResult {
     pub batches: Vec<arrow::record_batch::RecordBatch>,
     pub ancestors_executed: usize,
 }
+
+/// Host UDF registration, run once when the engine is built.
+type UdfHook = Box<dyn FnOnce(&SessionContext) -> Result<()> + Send>;
 
 /// Fluent Builder for configuring and launching `TransformationEngine` instances.
 ///
@@ -120,24 +107,14 @@ pub struct PreviewResult {
 /// # Ok(())
 /// # }
 /// ```
+#[derive(Default)]
 pub struct RbtEngineBuilder {
     #[cfg(feature = "iceberg")]
     catalogs: Vec<(String, Arc<dyn Catalog>)>,
     /// Host UDF registration (Design A / L1.5). Runs after builtins on build.
-    udf_hooks: Vec<Box<dyn FnOnce(&SessionContext) -> Result<()> + Send>>,
+    udf_hooks: Vec<UdfHook>,
     /// Design B Rust models registered at build.
     rust_models: Vec<Arc<dyn RustModel>>,
-}
-
-impl Default for RbtEngineBuilder {
-    fn default() -> Self {
-        Self {
-            #[cfg(feature = "iceberg")]
-            catalogs: Vec::new(),
-            udf_hooks: Vec::new(),
-            rust_models: Vec::new(),
-        }
-    }
 }
 
 impl RbtEngineBuilder {
@@ -359,6 +336,7 @@ impl TransformationEngine {
     /// 1. Builds [`crate::PartitionInput`] for upstream `ref()`s filtered to this partition
     /// 2. Calls [`RustModel::execute_partition`] if the host overrode the default
     /// 3. Falls back to [`RustModel::execute`] with the already-narrowed `scope` if not implemented
+    #[allow(clippy::too_many_arguments)]
     async fn materialize_rust_model(
         &self,
         model: &ModelNode,
@@ -1566,7 +1544,7 @@ impl TransformationEngine {
                         && !materialize.consolidate.table_writes_monolith();
                     // Alias is zero-copy at dest; never stage via WAP (no rewrite).
                     let is_alias = model.materialization.is_alias();
-                    let (write_path, wap_paths) = if let (Some(ref run_id), Some(ref wap_root)) =
+                    let (write_path, wap_paths) = if let (Some(run_id), Some(wap_root)) =
                         (wap_run_id.as_ref(), wap_root.as_ref())
                     {
                         if matches!(
@@ -2426,7 +2404,7 @@ WHERE c."{child_col}" IS NOT NULL
             .first()
             .map(|b| {
                 let col = b.column(0);
-                if col.len() == 0 || col.is_null(0) {
+                if col.is_empty() || col.is_null(0) {
                     return 0i64;
                 }
                 if let Some(a) = col.as_any().downcast_ref::<arrow::array::Int64Array>() {
@@ -2765,6 +2743,7 @@ async fn sql_for_model(
 
 impl TransformationEngine {
     /// L1: concurrent independent models in a tier (private sessions).
+    #[allow(clippy::too_many_arguments)]
     async fn execute_tier_models_concurrent(
         &self,
         dag: &ModelDag,
@@ -2892,6 +2871,7 @@ impl TransformationEngine {
     /// Each worker **must** call [`Self::materialize_rust_model`] (or the SQL unit path)
     /// with the unit's `partition_bindings` — re-planning a mini-DAG as serial mega would
     /// drop bindings and re-process the full upstream table per unit.
+    #[allow(clippy::too_many_arguments)]
     async fn execute_partition_units_concurrent(
         &self,
         dag: &ModelDag,
