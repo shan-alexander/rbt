@@ -68,7 +68,7 @@ pub struct AliasSidecar {
 
 /// Resolve which upstream model an alias model points at.
 pub fn resolve_alias_upstream(model: &ModelNode) -> Result<String> {
-    if let Some(ref explicit) = model.frontmatter.as_ref().and_then(|f| f.alias_of.as_ref()) {
+    if let Some(explicit) = model.frontmatter.as_ref().and_then(|f| f.alias_of.as_ref()) {
         let name = explicit.trim();
         if name.is_empty() {
             bail!("E_RBT_ALIAS: model '{}': alias_of is empty", model.name);
@@ -255,11 +255,9 @@ fn publish_link_or_pointer(
     let mut link_ok = false;
 
     // Prefer hardlink for files; for dirs, prefer symlink (hardlink dirs are non-portable).
-    if !parts {
-        if fs::hard_link(source, dest).is_ok() {
-            mode = AliasPublishMode::Hardlink;
-            link_ok = true;
-        }
+    if !parts && fs::hard_link(source, dest).is_ok() {
+        mode = AliasPublishMode::Hardlink;
+        link_ok = true;
     }
 
     if !link_ok {

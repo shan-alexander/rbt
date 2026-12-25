@@ -16,6 +16,4 @@ pub use gold::obt_stocks_1m::{ObtStocks1m, OBT_STOCKS_1M_NAME};
 pub use silver::staging::stg_ohlcv_1m::{StgOhlcv1m, STG_OHLCV_1M_NAME};
 pub use silver::staging::stg_ohlcv_bronzeparquet_1m::StgOhlcvBronzeparquet1m;
 pub use silver::transforms::tf_indicators_1m::{TfIndicators1m, TF_INDICATORS_NAME};
-pub use silver::transforms::tf_symbol::{
-    obt_union_sql, tf_symbol_model_name, TfSymbolIndicators,
-};
+pub use silver::transforms::tf_symbol::{obt_union_sql, tf_symbol_model_name, TfSymbolIndicators};

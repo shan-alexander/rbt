@@ -26,8 +26,8 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use models::silver::staging::stg_lake_reader::StgLakeReader;
 use models::{
-    obt_union_sql, ObtStocks1m, StgOhlcv1m, TfIndicators1m, TfSymbolIndicators,
-    OBT_STOCKS_1M_NAME, STG_OHLCV_1M_NAME, TF_INDICATORS_NAME,
+    obt_union_sql, ObtStocks1m, StgOhlcv1m, TfIndicators1m, TfSymbolIndicators, OBT_STOCKS_1M_NAME,
+    STG_OHLCV_1M_NAME, TF_INDICATORS_NAME,
 };
 use rbt::{
     DagBuilder, Materialization, ModelDag, ModelKind, ModelLayer, ModelSpec, ParallelContract,
@@ -156,8 +156,7 @@ enum Commands {
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
 
@@ -449,9 +448,7 @@ async fn run_design_b(project: &Path, symbols: &str, force: bool) -> Result<RunR
         );
     }
 
-    println!(
-        "[full-e2e] Design B (Rust serial mega) full_universe={full_universe} force={force}"
-    );
+    println!("[full-e2e] Design B (Rust serial mega) full_universe={full_universe} force={force}");
     println!("[full-e2e] project={}", project.display());
     println!("[full-e2e] config={RUST_PROJECT_YML}");
     println!("[full-e2e] outputs → lake/rust_models_output/");
@@ -537,9 +534,7 @@ async fn run_design_c(project: &Path, jobs: usize, force: bool) -> Result<RunRep
     let syms = discover_1m_symbols(project)?;
     let n_sym = syms.len();
 
-    println!(
-        "[full-e2e] Design C (RBT-C parallel) symbols={n_sym} jobs={jobs} force={force}"
-    );
+    println!("[full-e2e] Design C (RBT-C parallel) symbols={n_sym} jobs={jobs} force={force}");
     println!("[full-e2e] project={}", project.display());
     println!("[full-e2e] config={PARALLEL_PROJECT_YML}");
     println!("[full-e2e] outputs → lake/parallel_models_output/");
@@ -679,9 +674,18 @@ fn build_rust_dag(
         .build()
         .context("build pure-Rust DAG")?;
 
-    assert_eq!(dag.graph[dag.node_map[STG_OHLCV_1M_NAME]].kind, ModelKind::Rust);
-    assert_eq!(dag.graph[dag.node_map[TF_INDICATORS_NAME]].kind, ModelKind::Rust);
-    assert_eq!(dag.graph[dag.node_map[OBT_STOCKS_1M_NAME]].kind, ModelKind::Rust);
+    assert_eq!(
+        dag.graph[dag.node_map[STG_OHLCV_1M_NAME]].kind,
+        ModelKind::Rust
+    );
+    assert_eq!(
+        dag.graph[dag.node_map[TF_INDICATORS_NAME]].kind,
+        ModelKind::Rust
+    );
+    assert_eq!(
+        dag.graph[dag.node_map[OBT_STOCKS_1M_NAME]].kind,
+        ModelKind::Rust
+    );
 
     Ok((dag, (silver_stg, silver_tf, gold_obt)))
 }
@@ -805,9 +809,7 @@ async fn run_design_d(
         models_executed: summary.models_executed,
         symbols: Some(n),
         jobs,
-        notes: format!(
-            "per-symbol tf_* ({n} models) + UNION obt; L1 model_tier workers={jobs}"
-        ),
+        notes: format!("per-symbol tf_* ({n} models) + UNION obt; L1 model_tier workers={jobs}"),
     };
     println!(
         "[full-e2e] Design D DONE wall_secs={:.3} models={} rows={} symbols={n} jobs={jobs}",
@@ -1029,9 +1031,7 @@ async fn timed_rust_phase(
     let silver_tf = project
         .join(out_root)
         .join("silver/tf/tf_indicators_1m.parquet");
-    let gold_obt = project
-        .join(out_root)
-        .join("gold/obt_stocks_1m.parquet");
+    let gold_obt = project.join(out_root).join("gold/obt_stocks_1m.parquet");
 
     let mut config = if partition {
         load_project_yml(project, PARALLEL_PROJECT_YML)?
@@ -1133,7 +1133,7 @@ async fn timed_rust_phase(
             let gold = gold_obt.to_string_lossy().into_owned();
             // Use Obt that SQLs from registered name; register tf via a tiny passthrough.
             // Simplest: ModelSpec sql obt that scans is hard. Use ObtStocks1m + register
-            // tf_indicators_1m by running a no-op? 
+            // tf_indicators_1m by running a no-op?
             // Re-use Tf as lake file for identity obt: register parquet/parts as table.
             let dag = DagBuilder::new()
                 .model(
@@ -1198,7 +1198,11 @@ impl RustModel for TfLakeReader {
             let _ = ctx.session.deregister_table(tmp);
         }
         ctx.session
-            .register_parquet(tmp, path, rbt::datafusion::prelude::ParquetReadOptions::default())
+            .register_parquet(
+                tmp,
+                path,
+                rbt::datafusion::prelude::ParquetReadOptions::default(),
+            )
             .await
             .context("register tf lake")?;
         let df = ctx
@@ -1376,7 +1380,11 @@ impl RustModel for ObtUnionPaths {
             bail!("E_DEMO: ObtUnionPaths empty");
         }
         let sql = parts.join(" UNION ALL ");
-        let df = ctx.session.sql(&sql).await.context("union all per-symbol")?;
+        let df = ctx
+            .session
+            .sql(&sql)
+            .await
+            .context("union all per-symbol")?;
         Ok(RustModelOutput::Stream(df.execute_stream().await?))
     }
 }
