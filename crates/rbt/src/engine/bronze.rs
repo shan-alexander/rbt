@@ -43,7 +43,7 @@ use datafusion::logical_expr::{Expr, TableType};
 use datafusion::physical_plan::ExecutionPlan;
 use datafusion::prelude::{CsvReadOptions, JsonReadOptions, ParquetReadOptions};
 use std::any::Any;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -580,6 +580,41 @@ async fn register_parts_parquet(
         })
 }
 
+/// File extension (with the dot) to list as tab-separated, or `None` for ordinary CSV.
+///
+/// A DataFusion listing has one delimiter and one case-sensitive extension, and silently
+/// skips every other file. When a directory holds `.tsv` files next to another delimited
+/// extension, fail instead of dropping some of the rows.
+fn tsv_listing_extension(path: &Path) -> Result<Option<String>> {
+    let mut files = Vec::new();
+    if path.is_dir() {
+        crate::scan::collect_files(path, &mut files)
+            .with_context(|| format!("E_RBT_BRONZE_IO: list {}", path.display()))?;
+    } else {
+        // One local file, or a remote URI that only DataFusion can list.
+        files.push(path.to_path_buf());
+    }
+
+    let extensions: BTreeSet<&str> = files
+        .iter()
+        .filter_map(|f| f.extension().and_then(|e| e.to_str()))
+        .filter(|e| e.eq_ignore_ascii_case("csv") || e.eq_ignore_ascii_case("tsv"))
+        .collect();
+    if !extensions.iter().any(|e| e.eq_ignore_ascii_case("tsv")) {
+        return Ok(None);
+    }
+    if extensions.len() > 1 {
+        bail!(
+            "E_RBT_BRONZE_MIXED_DELIMITED: {} holds delimited files with different extensions \
+             ({}), and one listing can read only one of them. Hint: set path_glob to select \
+             one kind, or force_scan: true to read them all.",
+            path.display(),
+            extensions.into_iter().collect::<Vec<_>>().join(", ")
+        );
+    }
+    Ok(extensions.first().map(|e| format!(".{e}")))
+}
+
 /// Path A: materialize a DF listing provider, then return it for wrapping.
 async fn listing_table_provider(
     ctx: &SessionContext,
@@ -601,8 +636,12 @@ async fn listing_table_provider(
                 .await?;
         }
         SourceFormat::Csv => {
-            ctx.register_csv(&tmp, path, CsvReadOptions::default())
-                .await?;
+            let tsv_extension = tsv_listing_extension(Path::new(path))?;
+            let mut opts = CsvReadOptions::default();
+            if let Some(ext) = tsv_extension.as_deref() {
+                opts = opts.delimiter(b'\t').file_extension(ext);
+            }
+            ctx.register_csv(&tmp, path, opts).await?;
         }
         SourceFormat::Jsonl => {
             let opts = JsonReadOptions::default()
@@ -1010,6 +1049,93 @@ SELECT ticker, price FROM {{{{ source('bronze', 'raw_trades') }}}}
             .await?;
         let batches = df.collect().await?;
         assert_eq!(batches[0].num_rows(), 1);
+        Ok(())
+    }
+
+    /// Register one `source_format: csv` model over `scan_path` and return `id=name` rows.
+    async fn read_delimited(root: &Path, scan_path: &str, extra: &str) -> Result<Vec<String>> {
+        let sql = format!(
+            "---\nsource_format: csv\nscan_path: {scan_path}\n{extra}---\n\
+             SELECT id, name FROM {{{{ source('bronze', 'people') }}}}\n"
+        );
+        let mut dag = ModelDag::new();
+        dag.add_model("stg_people", &sql, Materialization::Table, "")?;
+        dag.build_graph()?;
+
+        let ctx = SessionContext::new();
+        let cfg = crate::core::project::RbtProjectConfig::default();
+        register_bronze_sources_for_dag(&ctx, &dag, root, &mut HashSet::new(), &cfg).await?;
+        // `id + 0` only plans when id was inferred as a number.
+        let batches = ctx
+            .sql(
+                "SELECT CONCAT(CAST(id + 0 AS VARCHAR), '=', name) AS r \
+                 FROM bronze.people ORDER BY id",
+            )
+            .await?
+            .collect()
+            .await?;
+        let mut rows = Vec::new();
+        for batch in &batches {
+            let col = arrow::compute::cast(batch.column(0), &arrow::datatypes::DataType::Utf8)?;
+            let col = col
+                .as_any()
+                .downcast_ref::<arrow::array::StringArray>()
+                .context("utf8 column")?;
+            rows.extend(col.iter().flatten().map(str::to_string));
+        }
+        Ok(rows)
+    }
+
+    #[tokio::test]
+    async fn tsv_bronze_splits_on_tabs() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().join("tsv");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("a.tsv"), "id\tname\n1\tAnn, A\n2\tBo\n")?;
+        std::fs::write(dir.join("b.tsv"), "id\tname\n3\tCy\n")?;
+        std::fs::write(temp.path().join("UPPER.TSV"), "id\tname\n4\tDi\n")?;
+
+        let all = ["1=Ann, A", "2=Bo", "3=Cy"];
+        // Listing: single file and directory.
+        assert_eq!(
+            read_delimited(temp.path(), "tsv/b.tsv", "").await?,
+            ["3=Cy"]
+        );
+        assert_eq!(
+            read_delimited(temp.path(), "UPPER.TSV", "").await?,
+            ["4=Di"]
+        );
+        assert_eq!(read_delimited(temp.path(), "tsv", "").await?, all);
+        // Scan: same rows.
+        assert_eq!(
+            read_delimited(temp.path(), "tsv", "force_scan: true\n").await?,
+            all
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mixed_csv_and_tsv_directory_is_not_read_partially() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().join("mix");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("a.tsv"), "id\tname\n1\tAnn, A\n")?;
+        std::fs::write(dir.join("b.csv"), "id,name\n2,Bo\n")?;
+
+        let err = read_delimited(temp.path(), "mix", "").await.unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("E_RBT_BRONZE_MIXED_DELIMITED"), "{msg}");
+        assert!(msg.contains("(csv, tsv)"), "{msg}");
+
+        // Both ways out named in the hint work.
+        assert_eq!(
+            read_delimited(temp.path(), "mix", "path_glob: ['*.csv']\n").await?,
+            ["2=Bo"]
+        );
+        assert_eq!(
+            read_delimited(temp.path(), "mix", "force_scan: true\n").await?,
+            ["1=Ann, A", "2=Bo"]
+        );
         Ok(())
     }
 }
