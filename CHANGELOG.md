@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Unrendered template tags fail when the project compiles** (`E_RBT_TEMPLATE_TAG`). Only
+  `{{ ref('model') }}` and `{{ source('schema', 'table') }}` are replaced in model SQL. Any
+  other tag used to pass `compile` and reach the SQL engine as text; inside quotes
+  (`'{{ var("day") }}'`) the run succeeded and used the tag itself as data. Comments, and
+  braces in quotes that are not a call (`'{{name}}'`), are still accepted.
+
 ## [0.13.0] — 2026-09-14
 
 Skip identity, typed library surface, and named DAG-of-DAGs (`Pipeline` IR).

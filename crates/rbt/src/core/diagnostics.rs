@@ -240,6 +240,48 @@ pub fn dep_missing_report(
     r.finish()
 }
 
+/// Template tag left in compiled SQL. `rest` starts at the tag's opening braces.
+pub(crate) fn unrendered_tag_report(model: &str, rest: &str) -> ErrorReport {
+    const MAX_TAG_CHARS: usize = 120;
+    let close = match rest.as_bytes().get(1) {
+        Some(b'%') => "%}",
+        Some(b'#') => "#}",
+        _ => "}}",
+    };
+    let end = rest
+        .find(close)
+        .map(|i| i + close.len())
+        .or_else(|| rest.find('\n'))
+        .unwrap_or(rest.len());
+    let tag: String = rest[..end].chars().take(MAX_TAG_CHARS).collect();
+
+    let r = ErrorReport::new(
+        "E_RBT_TEMPLATE_TAG",
+        format!("model '{model}' has a template tag that rbt does not render"),
+    )
+    .what(
+        "Model SQL supports only {{ ref('model') }} and {{ source('schema', 'table') }}. \
+         Any other tag would reach the SQL engine as plain text.",
+    )
+    .ctx("model", model)
+    .ctx("tag", tag);
+    let name = rest[2..]
+        .trim_start_matches(['-', '+'])
+        .trim_start()
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .next()
+        .unwrap_or_default();
+    match name {
+        "ref" | "source" => r.fix(
+            "Write the tag exactly as {{ ref('model') }} or {{ source('schema', 'table') }}: \
+             quoted names, no '-' trim markers, no filters or extra arguments.",
+        ),
+        "config" => r.fix("Move the settings into the --- frontmatter block above the SQL."),
+        _ => r.fix("Replace the tag with plain SQL; rbt does not evaluate Jinja in model files."),
+    }
+    .finish()
+}
+
 /// Lake artifact missing for ref registration / re-read.
 pub fn ref_missing_report(
     upstream_model: &str,

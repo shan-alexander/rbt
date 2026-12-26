@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use super::diagnostics::unrendered_tag_report;
 pub use super::frontmatter::{
     resolve_scan_path, scan_path_exists, BronzeCheckMode, BronzeDiagnostic, BronzeValidationReport,
     DiagnosticSeverity, SourceFormat, StagingFrontmatter,
@@ -124,6 +125,75 @@ impl SqlModelParser {
 
         Ok(compiled_sources.to_string())
     }
+}
+
+/// Fails when compiled SQL still holds a template tag that rbt does not render.
+///
+/// Call after [`SqlModelParser::compile_sql`], which removes every supported tag. Outside
+/// quotes and comments, any `{{`, `{%` or `{#` is an error: it can never be valid SQL. Inside
+/// a quoted string only a call such as `{{ var("day") }}` is an error, because the query would
+/// run and write that text as data; other braces in strings are left alone. Comments are skipped.
+pub(crate) fn reject_unrendered_tags(model: &str, compiled_sql: &str) -> Result<()> {
+    if !["{{", "{%", "{#"].iter().any(|t| compiled_sql.contains(t)) {
+        return Ok(());
+    }
+    let quoted_call = Regex::new(r"(?s)^\{\{[-+]?\s*[A-Za-z_][\w.]*\s*\(.*?\}\}")?;
+
+    // Every delimiter is ASCII, so byte offsets found here are always char boundaries.
+    let bytes = compiled_sql.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let next = bytes.get(i + 1).copied();
+        match (quote, bytes[i], next) {
+            // A doubled quote closes and reopens, which leaves the state unchanged.
+            (Some(q), b, _) if b == q => quote = None,
+            (Some(_), b'{', Some(b'{')) if quoted_call.is_match(&compiled_sql[i..]) => {
+                return Err(unrendered_tag_report(model, &compiled_sql[i..]).into_error());
+            }
+            (Some(_), _, _) => {}
+            (None, b @ (b'\'' | b'"' | b'`'), _) => quote = Some(b),
+            (None, b'-', Some(b'-')) => {
+                i += compiled_sql[i..]
+                    .find('\n')
+                    .unwrap_or(compiled_sql.len() - i);
+                continue;
+            }
+            (None, b'/', Some(b'*')) => {
+                i = block_comment_end(bytes, i);
+                continue;
+            }
+            (None, b'{', Some(b'{' | b'%' | b'#')) => {
+                return Err(unrendered_tag_report(model, &compiled_sql[i..]).into_error());
+            }
+            (None, _, _) => {}
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// Offset just past the block comment opening at `start`, counting nested comments.
+fn block_comment_end(bytes: &[u8], start: usize) -> usize {
+    let mut depth = 0usize;
+    let mut i = start;
+    while i + 1 < bytes.len() {
+        match (bytes[i], bytes[i + 1]) {
+            (b'/', b'*') => {
+                depth += 1;
+                i += 2;
+            }
+            (b'*', b'/') => {
+                depth -= 1;
+                i += 2;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    bytes.len()
 }
 
 /// Split body after the opening `---` into (yaml, sql) at a closing fence line.
@@ -309,6 +379,50 @@ SELECT 1
         let fm = fm.expect("frontmatter");
         assert_eq!(fm.scan_path.as_deref(), Some("lake/bronze"));
         assert!(sql.contains("SELECT 1"));
+        Ok(())
+    }
+
+    #[test]
+    fn unrendered_tags_are_rejected() {
+        for (sql, tag) in [
+            ("SELECT * FROM {{- ref('a') -}}", "{{- ref('a') -}}"),
+            ("SELECT * FROM {{ ref('p', 'a') }}", "{{ ref('p', 'a') }}"),
+            ("{{ config(x='y') }} SELECT 1", "{{ config(x='y') }}"),
+            ("SELECT 1 {% if true %} , 2 {% endif %}", "{% if true %}"),
+            ("SELECT 1 {# note #}", "{# note #}"),
+            // Quoted: the query would run and write the tag text.
+            ("SELECT '{{ var(\"d\") }}' AS d", "{{ var(\"d\") }}"),
+            ("SELECT 'it''s {{- rbt.day() }}'", "{{- rbt.day() }}"),
+            // Text after comments and multi-byte strings is still checked.
+            ("-- don't\nSELECT {{ x }}", "{{ x }}"),
+            ("/* a /* ' */ b */ SELECT 'é', {{ x }}", "{{ x }}"),
+            ("SELECT {{ é", "{{ é"),
+        ] {
+            let compiled = SqlModelParser::compile_sql(sql, "").unwrap();
+            let err = reject_unrendered_tags("m", &compiled)
+                .expect_err(sql)
+                .to_string();
+            assert!(err.contains("E_RBT_TEMPLATE_TAG"), "{sql}: {err}");
+            assert!(err.contains("model 'm'"), "{sql}: {err}");
+            assert!(err.contains(&format!("tag: {tag}\n")), "{sql}: {err}");
+        }
+    }
+
+    #[test]
+    fn rendered_tags_comments_and_literal_braces_are_accepted() -> Result<()> {
+        for sql in [
+            "SELECT * FROM {{ ref('a') }} JOIN {{source(\"s\", \"t\")}} USING (id)",
+            "-- {{ config(x='y') }} don't\nSELECT 1",
+            "SELECT 1 -- {% if %}",
+            "/* {{ var('x') }} /* nested */ {% raw %} */ SELECT 1",
+            "SELECT '{{name}}', '{%', '{#1}', '{\"a\":{\"b\":1}}'",
+            "SELECT x FROM t WHERE j LIKE '{%a%}'",
+            "SELECT {'a': {'b': 1}}",
+            "SELECT 1 /* {{ unclosed",
+        ] {
+            let compiled = SqlModelParser::compile_sql(sql, "")?;
+            reject_unrendered_tags("m", &compiled).with_context(|| sql.to_string())?;
+        }
         Ok(())
     }
 }
