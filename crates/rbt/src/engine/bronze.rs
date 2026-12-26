@@ -342,15 +342,25 @@ pub async fn register_bronze_for_model_scoped(
             }
         }
     } else {
-        let provider = listing_table_provider(ctx, &path_str, format)
-            .await
-            .with_context(|| {
-                format!(
-                    "model '{}': DataFusion listing registration failed for {}",
-                    node.name, path_str
-                )
-            })?;
-        (provider, BronzeRegistrationMode::DataFusionListing)
+        let listed = match local_listing_extension(&resolved, format) {
+            Ok(ext) => listing_table_provider(ctx, &path_str, format, ext.as_deref()).await,
+            Err(e) => Err(e),
+        };
+        match listed {
+            Ok(provider) => (provider, BronzeRegistrationMode::DataFusionListing),
+            Err(e) if on_missing == OnMissing::Empty && is_empty_or_missing_err(&e) => (
+                empty_memtable(fm, scope)?,
+                BronzeRegistrationMode::ScanMemTable,
+            ),
+            Err(e) => {
+                return Err(e).with_context(|| {
+                    format!(
+                        "model '{}': DataFusion listing registration failed for {}",
+                        node.name, path_str
+                    )
+                })
+            }
+        }
     };
 
     finish_register(
@@ -569,7 +579,7 @@ async fn register_parts_parquet(
     // DataFusion lists directories recursively; registering the directory is enough when
     // only part-*.parquet files live there. Prefer directory registration for pushdown.
     let path_str = parts_dir.to_string_lossy().to_string();
-    listing_table_provider(ctx, &path_str, SourceFormat::Parquet)
+    listing_table_provider(ctx, &path_str, SourceFormat::Parquet, None)
         .await
         .with_context(|| {
             format!(
@@ -580,46 +590,98 @@ async fn register_parts_parquet(
         })
 }
 
-/// File extension (with the dot) to list as tab-separated, or `None` for ordinary CSV.
+/// File extension (with the dot) that a DataFusion listing of a local `path` has to use.
 ///
-/// A DataFusion listing has one delimiter and one case-sensitive extension, and silently
-/// skips every other file. When a directory holds `.tsv` files next to another delimited
-/// extension, fail instead of dropping some of the rows.
-fn tsv_listing_extension(path: &Path) -> Result<Option<String>> {
-    let mut files = Vec::new();
-    if path.is_dir() {
-        crate::scan::collect_files(path, &mut files)
-            .with_context(|| format!("E_RBT_BRONZE_IO: list {}", path.display()))?;
-    } else {
-        // One local file, or a remote URI that only DataFusion can list.
-        files.push(path.to_path_buf());
+/// A listing reads one case-sensitive extension and skips every other file without a word,
+/// as well as files in subdirectories not named `key=value`. The scan path skips neither, so
+/// fail when the listing would read only some of the files, or none.
+///
+/// `None` means DataFusion's own default: for a remote URI, which only DataFusion can list, and
+/// for a single file with an extension that no adapter claims.
+fn local_listing_extension(path: &Path, format: SourceFormat) -> Result<Option<String>> {
+    let known = crate::scan::adapter::builtin_adapters()
+        .iter()
+        .find(|a| a.format() == format)
+        .map(|a| a.extensions())
+        .unwrap_or_default();
+    let known_extension = |f: &Path| {
+        let ext = f.extension()?.to_str()?;
+        known
+            .iter()
+            .any(|k| k.eq_ignore_ascii_case(ext))
+            .then(|| format!(".{ext}"))
+    };
+    if !path.is_dir() {
+        return Ok(known_extension(path));
     }
 
-    let extensions: BTreeSet<&str> = files
-        .iter()
-        .filter_map(|f| f.extension().and_then(|e| e.to_str()))
-        .filter(|e| e.eq_ignore_ascii_case("csv") || e.eq_ignore_ascii_case("tsv"))
-        .collect();
-    if !extensions.iter().any(|e| e.eq_ignore_ascii_case("tsv")) {
-        return Ok(None);
+    let mut files = Vec::new();
+    crate::scan::collect_files(path, &mut files)
+        .with_context(|| format!("E_RBT_BRONZE_IO: list {}", path.display()))?;
+
+    let mut extensions = BTreeSet::new();
+    let mut nested = None;
+    for file in &files {
+        let Some(ext) = known_extension(file) else {
+            continue;
+        };
+        let dirs = file
+            .parent()
+            .and_then(|d| d.strip_prefix(path).ok())
+            .into_iter()
+            .flat_map(Path::components)
+            .map(|c| c.as_os_str().to_string_lossy())
+            .filter(|d| !d.contains('='))
+            .collect::<Vec<_>>();
+        // Bookkeeping such as _delta_log/ or .ipynb_checkpoints/ is not bronze.
+        if dirs.iter().any(|d| d.starts_with(['_', '.'])) {
+            continue;
+        }
+        if !dirs.is_empty() {
+            nested.get_or_insert(file);
+        }
+        extensions.insert(ext);
+    }
+
+    if let Some(file) = nested {
+        bail!(
+            "E_RBT_BRONZE_PARTIAL_LISTING: {} is in a subdirectory of scan_path {} that is not \
+             named key=value, and a listing skips it. Hint: point scan_path at the directory \
+             that holds the files, or set force_scan: true to read them all.",
+            file.display(),
+            path.display()
+        );
     }
     if extensions.len() > 1 {
         bail!(
-            "E_RBT_BRONZE_MIXED_DELIMITED: {} holds delimited files with different extensions \
-             ({}), and one listing can read only one of them. Hint: set path_glob to select \
-             one kind, or force_scan: true to read them all.",
+            "E_RBT_BRONZE_PARTIAL_LISTING: {} holds {} files with different extensions ({}), \
+             and one listing can read only one of them. Hint: set path_glob to select one \
+             kind, or force_scan: true to read them all.",
             path.display(),
+            format,
             extensions.into_iter().collect::<Vec<_>>().join(", ")
         );
     }
-    Ok(extensions.first().map(|e| format!(".{e}")))
+    if extensions.is_empty() {
+        bail!(
+            "E_RBT_BRONZE_SCAN_EMPTY: no {} files (.{}) under {}. Hint: check scan_path and \
+             source_format, or set on_missing: empty for optional artifact families.",
+            format,
+            known.join(", ."),
+            path.display()
+        );
+    }
+    Ok(extensions.pop_first())
 }
 
 /// Path A: materialize a DF listing provider, then return it for wrapping.
+///
+/// `extension` (with the dot) is the one to list; `None` takes the format's default.
 async fn listing_table_provider(
     ctx: &SessionContext,
     path: &str,
     format: SourceFormat,
+    extension: Option<&str>,
 ) -> Result<Arc<dyn TableProvider>> {
     // Register under a private temp name, extract provider, deregister.
     let tmp = format!(
@@ -632,23 +694,33 @@ async fn listing_table_provider(
 
     match format {
         SourceFormat::Parquet => {
-            ctx.register_parquet(&tmp, path, ParquetReadOptions::default())
-                .await?;
+            let mut opts = ParquetReadOptions::default();
+            if let Some(ext) = extension {
+                opts.file_extension = ext;
+            }
+            ctx.register_parquet(&tmp, path, opts).await?;
         }
         SourceFormat::Csv => {
-            let tsv_extension = tsv_listing_extension(Path::new(path))?;
             let mut opts = CsvReadOptions::default();
-            if let Some(ext) = tsv_extension.as_deref() {
-                opts = opts.delimiter(b'\t').file_extension(ext);
+            if let Some(ext) = extension {
+                opts = opts.file_extension(ext);
+                if ext.eq_ignore_ascii_case(".tsv") {
+                    opts = opts.delimiter(b'\t');
+                }
             }
             ctx.register_csv(&tmp, path, opts).await?;
         }
         SourceFormat::Jsonl => {
             let opts = JsonReadOptions::default()
-                .file_extension(".jsonl")
+                .file_extension(extension.unwrap_or(".jsonl"))
                 .newline_delimited(true);
             // DF register_type_check requires path to end with extension; if directory, ok
             if let Err(e) = ctx.register_json(&tmp, path, opts).await {
+                // The extension is right when it came from the files, so the files are bad.
+                // Listing another extension would find none and give an empty table.
+                if extension.is_some() {
+                    return Err(e.into());
+                }
                 // Fallback: .json extension / generic
                 tracing::debug!("jsonl register with .jsonl failed ({e}); retrying default");
                 ctx.register_json(&tmp, path, JsonReadOptions::default())
@@ -656,7 +728,10 @@ async fn listing_table_provider(
             }
         }
         SourceFormat::Json => {
-            let opts = JsonReadOptions::default().newline_delimited(false);
+            let mut opts = JsonReadOptions::default().newline_delimited(false);
+            if let Some(ext) = extension {
+                opts = opts.file_extension(ext);
+            }
             ctx.register_json(&tmp, path, opts).await?;
         }
         SourceFormat::ArrowIpc => {
@@ -796,6 +871,7 @@ async fn scan_spill_to_listing(
             ctx,
             spill_path.to_str().unwrap_or_default(),
             SourceFormat::Parquet,
+            None,
         )
         .await;
     }
@@ -818,6 +894,7 @@ async fn scan_spill_to_listing(
         ctx,
         spill_path.to_str().unwrap_or_default(),
         SourceFormat::Parquet,
+        None,
     )
     .await
 }
@@ -1124,8 +1201,8 @@ SELECT ticker, price FROM {{{{ source('bronze', 'raw_trades') }}}}
 
         let err = read_delimited(temp.path(), "mix", "").await.unwrap_err();
         let msg = format!("{err:#}");
-        assert!(msg.contains("E_RBT_BRONZE_MIXED_DELIMITED"), "{msg}");
-        assert!(msg.contains("(csv, tsv)"), "{msg}");
+        assert!(msg.contains("E_RBT_BRONZE_PARTIAL_LISTING"), "{msg}");
+        assert!(msg.contains("(.csv, .tsv)"), "{msg}");
 
         // Both ways out named in the hint work.
         assert_eq!(
@@ -1136,6 +1213,132 @@ SELECT ticker, price FROM {{{{ source('bronze', 'raw_trades') }}}}
             read_delimited(temp.path(), "mix", "force_scan: true\n").await?,
             ["1=Ann, A", "2=Bo"]
         );
+        Ok(())
+    }
+
+    /// Register `SELECT *` over `scan_path` and return the row count.
+    ///
+    /// Selecting no column by name matters: a named column hides an empty listing behind a
+    /// "no such column" error.
+    async fn count_rows(root: &Path, format: &str, scan_path: &str, extra: &str) -> Result<usize> {
+        let sql = format!(
+            "---\nsource_format: {format}\nscan_path: {scan_path}\n{extra}---\n\
+             SELECT * FROM {{{{ source('bronze', 'people') }}}}\n"
+        );
+        let mut dag = ModelDag::new();
+        dag.add_model("stg_people", &sql, Materialization::Table, "")?;
+        dag.build_graph()?;
+
+        let ctx = SessionContext::new();
+        let cfg = crate::core::project::RbtProjectConfig::default();
+        register_bronze_sources_for_dag(&ctx, &dag, root, &mut HashSet::new(), &cfg).await?;
+        Ok(ctx.table("bronze.people").await?.count().await?)
+    }
+
+    fn write_bronze(root: &Path, file: &str, body: impl AsRef<[u8]>) -> Result<()> {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().context("parent")?)?;
+        Ok(std::fs::write(path, body)?)
+    }
+
+    fn one_row_parquet() -> Result<Vec<u8>> {
+        let batch = RecordBatch::try_from_iter([(
+            "id",
+            Arc::new(arrow::array::Int64Array::from(vec![1])) as arrow::array::ArrayRef,
+        )])?;
+        let mut bytes = Vec::new();
+        let mut writer =
+            datafusion::parquet::arrow::ArrowWriter::try_new(&mut bytes, batch.schema(), None)?;
+        writer.write(&batch)?;
+        writer.close()?;
+        Ok(bytes)
+    }
+
+    #[tokio::test]
+    async fn listing_without_matching_files_follows_on_missing() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        write_bronze(root, "other/notes.txt", "not bronze")?;
+        std::fs::create_dir_all(root.join("empty"))?;
+
+        for format in ["parquet", "csv", "jsonl", "json"] {
+            for dir in ["empty", "other"] {
+                let err = count_rows(root, format, dir, "").await.unwrap_err();
+                let msg = format!("{err:#}");
+                assert!(msg.contains("E_RBT_BRONZE_SCAN_EMPTY"), "{format}: {msg}");
+
+                let optional = "on_missing: empty\ncolumns:\n  id: { dtype: int64 }\n";
+                assert_eq!(count_rows(root, format, dir, optional).await?, 0);
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn listing_reads_every_extension_the_format_claims() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        write_bronze(root, "nd/a.ndjson", "{\"id\":1}\n{\"id\":2}\n")?;
+        write_bronze(root, "pq/dt=1/a.pq", one_row_parquet()?)?;
+        write_bronze(root, "upper/a.CSV", "id\n1\n")?;
+
+        assert_eq!(count_rows(root, "jsonl", "nd", "").await?, 2);
+        assert_eq!(count_rows(root, "jsonl", "nd/a.ndjson", "").await?, 2);
+        assert_eq!(count_rows(root, "parquet", "pq", "").await?, 1);
+        assert_eq!(count_rows(root, "parquet", "pq/dt=1/a.pq", "").await?, 1);
+        assert_eq!(count_rows(root, "csv", "upper", "").await?, 1);
+        assert_eq!(count_rows(root, "csv", "upper/a.CSV", "").await?, 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn malformed_jsonl_is_an_error_not_an_empty_table() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        write_bronze(temp.path(), "bad/a.jsonl", "not json\n")?;
+        for extra in ["", "on_missing: empty\n"] {
+            let err = count_rows(temp.path(), "jsonl", "bad", extra).await;
+            let msg = format!("{:#}", err.unwrap_err());
+            assert!(
+                msg.contains("DataFusion listing registration failed"),
+                "{msg}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn listing_that_would_skip_files_fails() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let row = "{\"id\":1}\n";
+        write_bronze(root, "mixed/a.jsonl", row)?;
+        write_bronze(root, "mixed/b.ndjson", row)?;
+        write_bronze(root, "nested/a.jsonl", row)?;
+        write_bronze(root, "nested/2024/b.jsonl", row)?;
+
+        for dir in ["mixed", "nested"] {
+            // Files exist, so on_missing: empty must not hide them.
+            for extra in ["", "on_missing: empty\n"] {
+                let err = count_rows(root, "jsonl", dir, extra).await.unwrap_err();
+                let msg = format!("{err:#}");
+                assert!(msg.contains("E_RBT_BRONZE_PARTIAL_LISTING"), "{dir}: {msg}");
+            }
+            // The way out named in the hint reads both files.
+            let all = count_rows(root, "jsonl", dir, "force_scan: true\n").await?;
+            assert_eq!(all, 2, "{dir}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn listing_reads_hive_partitions_beside_bookkeeping() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let row = "{\"id\":1}\n";
+        write_bronze(root, "hive/dt=1/hour=2/a.jsonl", row)?;
+        write_bronze(root, "hive/dt=2/a.jsonl", row)?;
+        write_bronze(root, "hive/_log/0.jsonl", row)?;
+        assert_eq!(count_rows(root, "jsonl", "hive", "").await?, 2);
         Ok(())
     }
 }
