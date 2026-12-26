@@ -47,7 +47,7 @@ FROM {{ source('bronze', 'pages') }}
 | `source_format` | Row shape | Use for |
 |-----------------|-----------|---------|
 | `jsonl` / `json` | Object fields (or jshift paths) | Events, API dumps |
-| `parquet` / `csv` | Tabular | Already columnar landings |
+| `parquet` / `csv` | Tabular | Already columnar landings; `csv` splits `.tsv` files on tabs |
 | `arrow_ipc` / `arrow_ipc_stream` | Arrow schema | High-throughput WAL |
 | `log` / `txt` | `line_no`, `content` | Line dumps |
 | `html` | `_source_path`, `html`, `byte_len` | HTML landings → SQL regexp |

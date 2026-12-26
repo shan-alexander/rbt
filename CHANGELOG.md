@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`.tsv` bronze** — tab-separated files are now split on tabs. Before, a directory of
+  `.tsv` files built an empty table and reported success, and a single `.tsv` file failed.
+  Use `source_format: csv`, or omit it for a single `.tsv` file. A directory that mixes
+  `.csv` and `.tsv` now fails with `E_RBT_BRONZE_MIXED_DELIMITED` instead of silently
+  skipping the `.tsv` files; set `path_glob` or `force_scan: true` to say what to read.
+
 ## [0.13.0] — 2026-09-14
 
 Skip identity, typed library surface, and named DAG-of-DAGs (`Pipeline` IR).
