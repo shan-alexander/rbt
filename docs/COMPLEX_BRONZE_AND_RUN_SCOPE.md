@@ -158,6 +158,11 @@ When the scan root is missing **or** filters match **no files**, rbt registers a
 
 `on_missing: error` (default) keeps fail-closed behavior for required families (e.g. plan inventory).
 
+`on_missing` covers a path that is absent or holds no file of the declared format
+(`E_RBT_BRONZE_SCAN_EMPTY`). It does not cover files that a plain directory listing would leave out:
+mixed extensions of one format, or files in subdirectories not named `key=value`. Those fail with
+`E_RBT_BRONZE_PARTIAL_LISTING` either way; set `path_glob` or `force_scan: true`.
+
 ### Declared schema emit (RBT-A6)
 
 Frontmatter `columns.*.dtype` is a **physical schema contract** used for:
