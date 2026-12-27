@@ -8,9 +8,7 @@
 use super::ta_kernels::{enrich_batches, indicators_schema};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use rbt::{
-    batches_to_stream, ParallelContract, RustModel, RustModelContext, RustModelOutput,
-};
+use rbt::{batches_to_stream, ParallelContract, RustModel, RustModelContext, RustModelOutput};
 
 /// DAG name for a per-symbol indicators model (ASCII ticker).
 pub fn tf_symbol_model_name(symbol: &str) -> String {
@@ -54,9 +52,8 @@ impl RustModel for TfSymbolIndicators {
 
     async fn execute(&self, ctx: &RustModelContext<'_>) -> Result<RustModelOutput> {
         let esc = self.symbol.replace('\'', "''");
-        let sql = format!(
-            r#"SELECT * FROM "stg_ohlcv_1m" WHERE symbol = '{esc}' ORDER BY timestamp_ns"#
-        );
+        let sql =
+            format!(r#"SELECT * FROM "stg_ohlcv_1m" WHERE symbol = '{esc}' ORDER BY timestamp_ns"#);
         let df = ctx
             .session
             .sql(&sql)
