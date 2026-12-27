@@ -21,6 +21,11 @@ All notable changes to this project are documented in this file.
   extensions are read. A directory that mixes extensions of one format, or keeps files in
   subdirectories not named `key=value`, fails with `E_RBT_BRONZE_PARTIAL_LISTING`; those files
   were left out before. Set `force_scan: true` to read them all.
+- **Unrendered template tags fail when the project compiles** (`E_RBT_TEMPLATE_TAG`). Only
+  `{{ ref('model') }}` and `{{ source('schema', 'table') }}` are replaced in model SQL. Any
+  other tag used to pass `compile` and reach the SQL engine as text; inside quotes
+  (`'{{ var("day") }}'`) the run succeeded and used the tag itself as data. Comments, and
+  braces in quotes that are not a call (`'{{name}}'`), are still accepted.
 - **JSON / JSONL bronze with `paths:`** — `\uXXXX` escapes are decoded (`"caf\u00e9"` was
   landing as literal `caf\u00e9`, not `café`), and JSON `null` becomes SQL `NULL` instead of
   the text `null`. Both now match a scan without `paths:`. An invalid escape fails with

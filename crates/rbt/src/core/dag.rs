@@ -2,7 +2,7 @@ use super::frontmatter::{
     BronzeCheckMode, BronzeDiagnostic, BronzeValidationReport, DiagnosticSeverity,
     StagingFrontmatter,
 };
-use super::parser::{DependencyRef, SqlModelParser};
+use super::parser::{reject_unrendered_tags, DependencyRef, SqlModelParser};
 use anyhow::{anyhow, bail, Result};
 use petgraph::algo::{is_cyclic_directed, toposort};
 use petgraph::graph::{DiGraph, NodeIndex};
@@ -294,6 +294,7 @@ impl ModelDag {
             .map_err(|e| anyhow::anyhow!("model '{}': {}", name, e))?;
         let dependencies = SqlModelParser::extract_dependencies(&pure_sql)?;
         let mut compiled_sql = SqlModelParser::compile_sql(&pure_sql, catalog_prefix)?;
+        reject_unrendered_tags(&name, &compiled_sql)?;
         // ADR-009: expand bare sk() / surrogate_key('algo') from frontmatter grain.
         let grain = frontmatter
             .as_ref()

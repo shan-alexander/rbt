@@ -25,7 +25,7 @@
 
 use super::dag::{Materialization, ModelDag, ModelKind, ModelLayer, ModelNode, OutputFormat};
 use super::frontmatter::StagingFrontmatter;
-use super::parser::{DependencyRef, SqlModelParser};
+use super::parser::{reject_unrendered_tags, DependencyRef, SqlModelParser};
 use anyhow::{bail, Context, Result};
 
 /// Owned specification for one model node before it joins a [`ModelDag`].
@@ -245,6 +245,7 @@ impl ModelSpec {
         };
         // ADR-009: expand bare sk() / surrogate_key('algo') from frontmatter grain.
         if !skip_sk_expand {
+            reject_unrendered_tags(&name, &compiled_sql)?;
             let grain = frontmatter
                 .as_ref()
                 .and_then(|f| f.grain.as_ref())
@@ -311,6 +312,15 @@ impl DagBuilder {
 mod tests {
     use super::*;
     use crate::core::dag::Materialization;
+
+    #[test]
+    fn builder_rejects_unrendered_tag() {
+        let err = DagBuilder::new()
+            .model(ModelSpec::sql("stg_a", "SELECT '{{ var('day') }}' AS day"))
+            .build()
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("E_RBT_TEMPLATE_TAG"), "{err:#}");
+    }
 
     #[test]
     fn builder_two_models_ref_edge() -> Result<()> {
