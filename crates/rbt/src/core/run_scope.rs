@@ -158,6 +158,8 @@ impl ScopeValue {
         }
     }
 
+    // Parsing never yields an empty value, so there is nothing for `is_empty` to tell.
+    #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         match self {
             Self::Single(_) => 1,
@@ -524,6 +526,7 @@ impl RunScope {
     ///
     /// Returns (equality filters, IN-set filters). Multi vars become IN filters.
     /// Run vars win over static frontmatter for the same key.
+    #[allow(clippy::type_complexity)]
     pub fn effective_partition_filters(
         &self,
         partition_by: &[String],

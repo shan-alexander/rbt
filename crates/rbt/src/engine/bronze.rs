@@ -368,6 +368,7 @@ pub async fn register_bronze_for_model_scoped(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn finish_register(
     ctx: &SessionContext,
     registered: &mut HashSet<(String, String)>,
@@ -700,6 +701,7 @@ async fn scan_to_memtable(
 ///
 /// When `scan.reuse_register` is true and a prior spill sidecar matches the current
 /// per-source path fingerprint, re-registers the existing spill without re-decoding.
+#[allow(clippy::too_many_arguments)]
 async fn scan_spill_to_listing(
     ctx: &SessionContext,
     project_dir: &Path,
