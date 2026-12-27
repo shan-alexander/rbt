@@ -1,14 +1,16 @@
 //! `rbt::json`: `jshift` parse-avoiding JSONL path projection, field stamping, and filter kernels.
 
-#[cfg(feature = "jshift")]
-use anyhow::anyhow;
 use anyhow::Result;
+#[cfg(feature = "jshift")]
+use anyhow::{anyhow, Context};
 #[cfg(feature = "jshift")]
 use arrow::array::{ArrayRef, BooleanBuilder, Float64Builder, Int64Builder, StringBuilder};
 #[cfg(feature = "jshift")]
 use arrow::datatypes::DataType;
 use arrow::datatypes::SchemaRef;
 use arrow::record_batch::RecordBatch;
+#[cfg(feature = "jshift")]
+use std::borrow::Cow;
 
 pub struct JsonExtractSpec {
     pub paths: Vec<String>,
@@ -90,7 +92,7 @@ impl JShiftExtractor {
                 .collect();
 
             // 3. For each JSONL line, parse target fields
-            for line in lines {
+            for (row, line) in lines.into_iter().enumerate() {
                 for (col_idx, &path_idx) in path_indices.iter().enumerate() {
                     let builder = &mut builders[col_idx];
                     let field = schema.field(col_idx);
@@ -98,11 +100,14 @@ impl JShiftExtractor {
                     if let Some(p_idx) = path_idx {
                         let path = &parsed_paths[p_idx];
                         match jshift::find_value(line, path) {
-                            Ok(val_bytes) => {
-                                append_value(builder, field.data_type(), val_bytes)?;
-                            }
-                            Err(_) => {
+                            // A JSON null is a missing value, as in a scan without `paths:`.
+                            Ok(b"null") | Err(_) => {
                                 append_null(builder, field.data_type())?;
+                            }
+                            Ok(val_bytes) => {
+                                append_value(builder, field.data_type(), val_bytes).with_context(
+                                    || format!("path '{}' in JSON row {}", field.name(), row + 1),
+                                )?;
                             }
                         }
                     } else {
@@ -135,40 +140,81 @@ fn trim_bytes(mut s: &[u8]) -> &[u8] {
     s
 }
 
+/// Text of a JSON value: a string is decoded, anything else keeps its JSON text.
+///
+/// Borrows from `val_bytes` unless the string has an escape to decode.
 #[cfg(feature = "jshift")]
-fn unescape_json_string(val_bytes: &[u8]) -> Result<String> {
-    if val_bytes.len() >= 2 && val_bytes[0] == b'"' && val_bytes[val_bytes.len() - 1] == b'"' {
-        let inner = &val_bytes[1..val_bytes.len() - 1];
-        let mut s = String::with_capacity(inner.len());
-        let mut chars = std::str::from_utf8(inner)?.chars();
-        while let Some(c) = chars.next() {
-            if c == '\\' {
-                if let Some(next_c) = chars.next() {
-                    match next_c {
-                        '"' => s.push('"'),
-                        '\\' => s.push('\\'),
-                        '/' => s.push('/'),
-                        'b' => s.push('\x08'),
-                        'f' => s.push('\x0c'),
-                        'n' => s.push('\n'),
-                        'r' => s.push('\r'),
-                        't' => s.push('\t'),
-                        other => {
-                            s.push('\\');
-                            s.push(other);
-                        }
-                    }
-                } else {
-                    s.push('\\');
-                }
-            } else {
-                s.push(c);
-            }
-        }
-        Ok(s)
-    } else {
-        Ok(std::str::from_utf8(val_bytes)?.to_string())
+fn json_value_text(val_bytes: &[u8]) -> Result<Cow<'_, str>> {
+    let text = std::str::from_utf8(val_bytes)?;
+    let Some(inner) = text
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    else {
+        return Ok(Cow::Borrowed(text));
+    };
+    let Some(first) = inner.find('\\') else {
+        return Ok(Cow::Borrowed(inner));
+    };
+
+    let mut out = String::with_capacity(inner.len());
+    out.push_str(&inner[..first]);
+    // `rest` always starts at a backslash.
+    let mut rest = &inner[first..];
+    loop {
+        let (decoded, used) = decode_escape(rest).ok_or_else(|| {
+            let near: String = rest.chars().take(12).collect();
+            anyhow!("E_RBT_JSON_ESCAPE: invalid escape in JSON string at '{near}'")
+        })?;
+        out.push(decoded);
+        rest = &rest[used..];
+        let Some(next) = rest.find('\\') else {
+            out.push_str(rest);
+            return Ok(Cow::Owned(out));
+        };
+        out.push_str(&rest[..next]);
+        rest = &rest[next..];
     }
+}
+
+/// Decodes the escape at the start of `s`; returns the character and the bytes it took.
+///
+/// `None` for an unknown escape, bad hex digits, or half of a UTF-16 surrogate pair.
+#[cfg(feature = "jshift")]
+fn decode_escape(s: &str) -> Option<(char, usize)> {
+    let simple = match s.as_bytes().get(1)? {
+        b'"' => '"',
+        b'\\' => '\\',
+        b'/' => '/',
+        b'b' => '\x08',
+        b'f' => '\x0c',
+        b'n' => '\n',
+        b'r' => '\r',
+        b't' => '\t',
+        b'u' => {
+            let first = unicode_escape(s)?;
+            // Characters above U+FFFF are written as two escapes.
+            return if (0xD800..0xDC00).contains(&first) {
+                let second = unicode_escape(&s[6..])?;
+                let decoded = char::decode_utf16([first, second]).next()?.ok()?;
+                Some((decoded, 12))
+            } else {
+                Some((char::from_u32(u32::from(first))?, 6))
+            };
+        }
+        _ => return None,
+    };
+    Some((simple, 2))
+}
+
+/// The code unit of a `\uXXXX` escape at the start of `s`.
+#[cfg(feature = "jshift")]
+fn unicode_escape(s: &str) -> Option<u16> {
+    let hex = s.strip_prefix("\\u")?.get(..4)?;
+    // `from_str_radix` alone would also accept a leading `+`.
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u16::from_str_radix(hex, 16).ok()
 }
 
 #[cfg(feature = "jshift")]
@@ -212,7 +258,7 @@ fn append_value(
                 .append_value(val);
         }
         DataType::Utf8 | DataType::LargeUtf8 => {
-            let s = unescape_json_string(val_bytes)?;
+            let s = json_value_text(val_bytes)?;
             builder
                 .as_any_mut()
                 .downcast_mut::<StringBuilder>()
@@ -336,5 +382,74 @@ mod tests {
         assert!(score_array.is_null(2)); // Charlie score is missing/null
 
         Ok(())
+    }
+
+    fn extract_text(jsonl: &str) -> Result<Vec<Option<String>>> {
+        let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Utf8, true)]));
+        let batch =
+            JShiftExtractor::new(vec!["v".to_string()]).extract_jsonl(jsonl.as_bytes(), schema)?;
+        let column = batch
+            .column(0)
+            .as_any()
+            .downcast_ref::<arrow::array::StringArray>()
+            .unwrap();
+        Ok(column.iter().map(|v| v.map(str::to_string)).collect())
+    }
+
+    #[test]
+    fn json_strings_are_decoded() -> Result<()> {
+        let cases = [
+            (r#""plain café""#, "plain café"),
+            (r#""caf\u00e9 \u00C9""#, "café É"),
+            (r#""\ud83d\ude00 ok""#, "😀 ok"),
+            (r#""\u4f60\u597d""#, "你好"),
+            (r#""\\u00e9""#, r"\u00e9"),
+            (r#""\"\\\/\b\f\n\r\t.""#, "\"\\/\u{8}\u{c}\n\r\t."),
+            (r#""""#, ""),
+            // Values that are not strings keep their JSON text.
+            ("1.50", "1.50"),
+            ("true", "true"),
+            (r#"{"k":"\u00e9"}"#, r#"{"k":"\u00e9"}"#),
+        ];
+        for (json, expected) in cases {
+            assert_eq!(
+                extract_text(&format!("{{\"v\":{json}}}\n"))?,
+                [Some(expected.to_string())],
+                "{json}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn json_null_is_missing_but_the_word_null_is_text() -> Result<()> {
+        let rows = extract_text("{\"v\":null}\n{\"v\": null }\n{\"w\":1}\n{\"v\":\"null\"}\n")?;
+        assert_eq!(rows, [None, None, None, Some("null".to_string())]);
+
+        let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Int64, true)]));
+        let batch = JShiftExtractor::new(vec!["v".to_string()])
+            .extract_jsonl(b"{\"v\":null}\n{\"v\":7}\n", schema)?;
+        assert_eq!(batch.column(0).null_count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_escapes_name_the_path_and_row() {
+        for bad in [
+            r"\ud83d",
+            r"\ud83d\u0041",
+            r"\ud83dxxxxxx",
+            r"\udc00",
+            r"\u12G4",
+            r"\u+123",
+            r"\u12",
+            r"\u12é",
+            r"\q",
+        ] {
+            let jsonl = format!("{{\"v\":\"ok\"}}\n{{\"v\":\"a{bad}\"}}\n");
+            let err = format!("{:#}", extract_text(&jsonl).unwrap_err());
+            assert!(err.contains("E_RBT_JSON_ESCAPE"), "{bad}: {err}");
+            assert!(err.contains("path 'v' in JSON row 2"), "{bad}: {err}");
+        }
     }
 }
