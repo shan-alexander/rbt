@@ -13,8 +13,8 @@
 
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use rbt::{
-    LakeScanner, OutputFormat, RbtProjectConfig, ScanRequest, SelectMode, SourceFormat,
-    TransformationEngine, DEFAULT_PROTOBUF_MAX_PAYLOAD_BYTES,
+    LakeScanner, OutputFormat, RbtProjectConfig, ScanFileOrder, ScanRequest, SelectMode,
+    SourceFormat, TransformationEngine, DEFAULT_PROTOBUF_MAX_PAYLOAD_BYTES,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -146,6 +146,11 @@ fn bench_bronze_scan(c: &mut Criterion) {
                     require_partitions_in: HashMap::new(),
                     path_glob: vec![],
                     inject_source_path: true,
+                    inject_ingest_seq: false,
+                    inject_source_mtime: false,
+                    file_order: ScanFileOrder::Path,
+                    custom_adapter: None,
+                    host_registry: None,
                     roots: HashMap::new(),
                     protobuf_max_payload_bytes: DEFAULT_PROTOBUF_MAX_PAYLOAD_BYTES,
                     allow_empty: false,
@@ -177,6 +182,11 @@ fn bench_bronze_scan(c: &mut Criterion) {
                     require_partitions_in: HashMap::new(),
                     path_glob: vec![],
                     inject_source_path: true,
+                    inject_ingest_seq: false,
+                    inject_source_mtime: false,
+                    file_order: ScanFileOrder::Path,
+                    custom_adapter: None,
+                    host_registry: None,
                     roots: HashMap::new(),
                     protobuf_max_payload_bytes: DEFAULT_PROTOBUF_MAX_PAYLOAD_BYTES,
                     allow_empty: false,
@@ -192,7 +202,7 @@ fn bench_bronze_scan(c: &mut Criterion) {
     g.finish();
 }
 
-/// Selected e2e subgraphs (1d-only path avoids pulling full 1m dim lineage when possible).
+/// Selected e2e subgraphs of the Design A SQL project (1m grain models).
 fn bench_run_e2e_select(c: &mut Criterion) {
     let Some(e2e) = e2e_project() else {
         eprintln!("[bench] skip run_e2e_select: full_e2e bronze not present");
@@ -205,8 +215,8 @@ fn bench_run_e2e_select(c: &mut Criterion) {
     g.measurement_time(Duration::from_secs(60));
 
     for (id, select) in [
-        ("stg_ohlcv_1d", "stg_ohlcv_1d"),
-        ("tf_bar_metrics_1d", "tf_bar_metrics_1d"), // + ancestors → stg_1d
+        ("stg_ohlcv_1m", "stg_ohlcv_1m"),
+        ("tf_indicators_1m", "tf_indicators_1m"), // + ancestors → stg_ohlcv_1m
     ] {
         g.bench_with_input(BenchmarkId::new("parquet", id), &select, |b, sel| {
             b.iter(|| {
@@ -231,7 +241,12 @@ fn bench_run_e2e_select(c: &mut Criterion) {
     g.finish();
 }
 
-/// Full 9-model e2e DAG — expensive. Enabled when bronze exists.
+/// Full Design A e2e lineage (`obt_stocks_1m` + ancestors) — expensive. Enabled when bronze exists.
+///
+/// The project also has the alternate landers `stg_ohlcv_jsonl_1m` and
+/// `stg_ohlcv_parquet_1m`, whose bronze directories are not checked in, so the
+/// whole DAG cannot run on a fresh checkout. Selecting the gold model runs the
+/// lineage the checked-in Arrow IPC bronze supports.
 /// Use `cargo bench -p rbt-datalake --bench pipeline -- full_e2e_dag` to filter.
 fn bench_run_e2e_full(c: &mut Criterion) {
     let Some(e2e) = e2e_project() else {
@@ -257,7 +272,10 @@ fn bench_run_e2e_full(c: &mut Criterion) {
             clean_outputs(&e2e);
             runtime.block_on(async {
                 let config = RbtProjectConfig::load(&e2e).unwrap();
-                let dag = config.build_dag(&e2e, Some(OutputFormat::Parquet)).unwrap();
+                let full = config.build_dag(&e2e, Some(OutputFormat::Parquet)).unwrap();
+                let dag = full
+                    .apply_select(Some("obt_stocks_1m"), SelectMode::Execute)
+                    .expect("select obt_stocks_1m");
                 let engine = TransformationEngine::new();
                 let summary = engine
                     .execute_dag(&dag, &e2e, e2e.join("target/bench_out"))
