@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **JSON / JSONL bronze with `paths:`** — `\uXXXX` escapes are decoded (`"caf\u00e9"` was
+  landing as literal `caf\u00e9`, not `café`), and JSON `null` becomes SQL `NULL` instead of
+  the text `null`. Both now match a scan without `paths:`. An invalid escape fails with
+  `E_RBT_JSON_ESCAPE` and names the path and row. Tables already written keep the old text
+  until they are rebuilt.
+
 ## [0.13.0] — 2026-09-14
 
 Skip identity, typed library surface, and named DAG-of-DAGs (`Pipeline` IR).
