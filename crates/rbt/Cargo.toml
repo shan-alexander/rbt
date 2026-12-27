@@ -94,3 +94,7 @@ harness = false
 [[bench]]
 name = "surrogate_key"
 harness = false
+
+[[bench]]
+name = "keyed_upsert"
+harness = false

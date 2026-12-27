@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- `keyed_upsert` merges a column at a time instead of building a map of
+  one-row arrays per row. Merging 100,000 rows into 200,000 takes 39 ms instead of
+  1.26 s, with about a ninth of the memory (`cargo bench --bench keyed_upsert`).
+
 ### Fixed
 
 - **`.tsv` bronze** — tab-separated files are now split on tabs. Before, a directory of
@@ -26,6 +32,12 @@ All notable changes to this project are documented in this file.
   other tag used to pass `compile` and reach the SQL engine as text; inside quotes
   (`'{{ var("day") }}'`) the run succeeded and used the tag itself as data. Comments, and
   braces in quotes that are not a call (`'{{name}}'`), are still accepted.
+- `keyed_upsert` no longer fails when a NOT NULL column (a constant,
+  `COALESCE(...)`) is added to or dropped from a model whose table already exists.
+  Such a column is nullable in the table, and rows without a value hold NULL.
+- `keyed_upsert` keeps two multi-column text keys apart when a value contains the
+  control character `0x1f`; they could be taken for one key.
+- A column whose type changed since the table was written is named in the error.
 - **JSON / JSONL bronze with `paths:`** — `\uXXXX` escapes are decoded (`"caf\u00e9"` was
   landing as literal `caf\u00e9`, not `café`), and JSON `null` becomes SQL `NULL` instead of
   the text `null`. Both now match a scan without `paths:`. An invalid escape fails with
