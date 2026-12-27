@@ -64,7 +64,11 @@ impl RustModel for StgLakeReader {
             let _ = ctx.session.deregister_table(tmp);
         }
         ctx.session
-            .register_parquet(tmp, path, rbt::datafusion::prelude::ParquetReadOptions::default())
+            .register_parquet(
+                tmp,
+                path,
+                rbt::datafusion::prelude::ParquetReadOptions::default(),
+            )
             .await
             .context("E_DEMO: register stg lake parquet")?;
         let df = ctx
@@ -72,7 +76,10 @@ impl RustModel for StgLakeReader {
             .sql(&format!(r#"SELECT * FROM "{tmp}""#))
             .await
             .context("E_DEMO: select stg lake")?;
-        let stream = df.execute_stream().await.context("E_DEMO: stg lake stream")?;
+        let stream = df
+            .execute_stream()
+            .await
+            .context("E_DEMO: stg lake stream")?;
         Ok(RustModelOutput::Stream(stream))
     }
 }

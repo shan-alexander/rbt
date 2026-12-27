@@ -500,8 +500,6 @@ pub fn contract_diff_to_bronze_diagnostics(report: &ContractDiffReport) -> Vec<B
     for d in &report.diagnostics {
         let (severity, code) = if d.starts_with("E_RBT_") {
             (DiagnosticSeverity::Error, "E_RBT_CONTRACT")
-        } else if d.starts_with("W_RBT_") {
-            (DiagnosticSeverity::Warning, "W_RBT_CONTRACT")
         } else {
             (DiagnosticSeverity::Warning, "W_RBT_CONTRACT")
         };
