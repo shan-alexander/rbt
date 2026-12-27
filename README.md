@@ -344,6 +344,10 @@ Staging frontmatter: `scan_path`, `source_format`, `path_glob`, `partition_by`, 
 `columns.*.description` / `context` / `dtype` (A6 physical schema).  
 Multi-root lakes, absolute targets, glob semantics, protobuf bronze, and when `path_glob` disables DataFusion listing pushdown: [docs/MULTI_ROOT_AND_PATH_GLOB.md](docs/MULTI_ROOT_AND_PATH_GLOB.md).
 
+Model SQL supports two template tags: `{{ ref('model') }}` and `{{ source('schema', 'table') }}`.
+rbt does not evaluate other Jinja (`config`, `var`, `{% if %}`, `{{-` trim markers); such a tag fails
+with `E_RBT_TEMPLATE_TAG`. Put model settings in frontmatter.
+
 ### Materialize + `ref()` (optional)
 
 By default rbt **streams** model results to disk (`execute_stream` → atomic Parquet publish) and

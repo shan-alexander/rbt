@@ -12,6 +12,26 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **`.tsv` bronze** — tab-separated files are now split on tabs. Before, a directory of
+  `.tsv` files built an empty table and reported success, and a single `.tsv` file failed.
+  Use `source_format: csv`, or omit it for a single `.tsv` file. A directory that mixes
+  `.csv` and `.tsv` now fails with `E_RBT_BRONZE_PARTIAL_LISTING` instead of silently
+  skipping the `.tsv` files; set `path_glob` or `force_scan: true` to say what to read.
+- **Bronze directory with no matching files** — fails with `E_RBT_BRONZE_SCAN_EMPTY`, or gives
+  the declared zero-row table under `on_missing: empty`. Before, `SELECT *` over an empty or
+  wrongly typed directory built an empty table and reported success.
+- **Malformed JSONL in a bronze directory** — the parse error now fails the run. Before, it was
+  logged at debug level and the directory was read again as `.json`, which matched no files and
+  built an empty table.
+- **Bronze directory listings skip nothing silently** — `.ndjson`, `.pq` and upper-case
+  extensions are read. A directory that mixes extensions of one format, or keeps files in
+  subdirectories not named `key=value`, fails with `E_RBT_BRONZE_PARTIAL_LISTING`; those files
+  were left out before. Set `force_scan: true` to read them all.
+- **Unrendered template tags fail when the project compiles** (`E_RBT_TEMPLATE_TAG`). Only
+  `{{ ref('model') }}` and `{{ source('schema', 'table') }}` are replaced in model SQL. Any
+  other tag used to pass `compile` and reach the SQL engine as text; inside quotes
+  (`'{{ var("day") }}'`) the run succeeded and used the tag itself as data. Comments, and
+  braces in quotes that are not a call (`'{{name}}'`), are still accepted.
 - `keyed_upsert` no longer fails when a NOT NULL column (a constant,
   `COALESCE(...)`) is added to or dropped from a model whose table already exists.
   Such a column is nullable in the table, and rows without a value hold NULL.

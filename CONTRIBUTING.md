@@ -140,6 +140,7 @@ bash scripts/smoke.sh
 - Layers: `models/staging` (`stg_`), `models/transforms` (`tf_` / `int_`), `models/marts` (`dim_` / `fact_` / `obt_`)
 - Bronze: staging SQL frontmatter with `source_format` + `scan_path`
 - Refs: `{{ ref('model_name') }}`, sources: `{{ source('schema', 'table') }}`
+- No other template tags in model SQL: they fail with `E_RBT_TEMPLATE_TAG`
 
 Layer boundary rules are enforced in the DAG: staging does not depend on downstream models; transforms do not depend on marts.
 
