@@ -541,7 +541,7 @@ fn collect_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
 fn extension_matches_request(req: &ScanRequest, ext: &str) -> bool {
     let ext = ext.to_ascii_lowercase();
     match adapter::resolve_for_request(req) {
-        Ok(a) => a.extensions().iter().any(|e| *e == ext.as_str()),
+        Ok(a) => a.extensions().contains(&ext.as_str()),
         Err(_) => false,
     }
 }

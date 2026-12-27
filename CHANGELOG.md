@@ -18,6 +18,11 @@ All notable changes to this project are documented in this file.
 - `keyed_upsert` keeps two multi-column text keys apart when a value contains the
   control character `0x1f`; they could be taken for one key.
 - A column whose type changed since the table was written is named in the error.
+- **JSON / JSONL bronze with `paths:`** — `\uXXXX` escapes are decoded (`"caf\u00e9"` was
+  landing as literal `caf\u00e9`, not `café`), and JSON `null` becomes SQL `NULL` instead of
+  the text `null`. Both now match a scan without `paths:`. An invalid escape fails with
+  `E_RBT_JSON_ESCAPE` and names the path and row. Tables already written keep the old text
+  until they are rebuilt.
 
 ## [0.13.0] — 2026-09-14
 

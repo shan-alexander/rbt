@@ -329,7 +329,7 @@ pub fn sql_table_report(
         if registered_tables.is_empty() {
             "(none listed)".into()
         } else {
-            format_model_list(&registered_tables.iter().cloned().collect::<Vec<_>>(), 30)
+            format_model_list(registered_tables, 30)
         },
     )
     .ctx("datafusion_error", truncate(df_error, 400))

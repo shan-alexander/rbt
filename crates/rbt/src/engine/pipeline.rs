@@ -114,7 +114,7 @@ impl TransformationEngine {
 
         let mut done: HashMap<String, GraphExecutionSummary> = HashMap::new();
         for wave in waves {
-            let results = stream::iter(wave.into_iter())
+            let results = stream::iter(wave)
                 .map(|i| {
                     let g = &pipeline.graphs()[i];
                     let name = g.name().to_string();
