@@ -13,7 +13,7 @@ Legend: **Done** = production path + tests · **Partial** = works with caveats �
 | Format | List by ext | Scan→batches | Hive inject | `on_missing: empty` | Declared dtype empty | Spill path | Notes |
 |--------|-------------|--------------|-------------|---------------------|----------------------|------------|-------|
 | `parquet` | Done | Done (DF list or scan) | Done | Done | Done | n/a | Prefer DF listing |
-| `csv` | Done | Done | Done | Done | Done | n/a | Prefer DF listing |
+| `csv` | Done | Done | Done | Done | Done | n/a | Prefer DF listing; `.tsv` splits on tabs, mixed `.csv` + `.tsv` needs `path_glob` or `force_scan` |
 | `jsonl` / `ndjson` | Done | Done | Done | Done | Done | n/a | jshift `paths:` → MemTable |
 | `json` | Done | Done | Done | Done | Done | n/a | Array → JSONL expand when jshift |
 | `arrow_ipc` | Done | Done | Done | Done | Partial | Done | Spill when `scan.spill_arrow_ipc` |

@@ -526,7 +526,7 @@ pub(crate) fn expand_json_document_to_jsonl(bytes: &[u8]) -> Result<Vec<u8>> {
     }
 }
 
-fn collect_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+pub(crate) fn collect_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     if path.is_file() {
         files.push(path.to_path_buf());
     } else if path.is_dir() {
@@ -715,24 +715,37 @@ pub(crate) fn read_parquet(path: &Path, projection: Option<SchemaRef>) -> Result
     Ok(batches)
 }
 
+/// Field separator for a delimited bronze file: tab for `.tsv` (any case), otherwise comma.
+pub(crate) fn csv_delimiter(path: &Path) -> u8 {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("tsv") => b'\t',
+        _ => b',',
+    }
+}
+
 pub(crate) fn read_csv(path: &Path, schema: Option<SchemaRef>) -> Result<Vec<RecordBatch>> {
+    let delimiter = csv_delimiter(path);
     let file = File::open(path)?;
     let mut batches = Vec::new();
     if let Some(schema) = schema {
         let reader = arrow::csv::ReaderBuilder::new(schema)
             .with_header(true)
+            .with_delimiter(delimiter)
             .build(file)?;
         for batch in reader {
             batches.push(batch?);
         }
     } else {
         // Infer schema from first rows
-        let format = arrow::csv::reader::Format::default().with_header(true);
+        let format = arrow::csv::reader::Format::default()
+            .with_header(true)
+            .with_delimiter(delimiter);
         let (inferred, _) = format.infer_schema(File::open(path)?, Some(1024))?;
         let schema = Arc::new(inferred);
         let file = File::open(path)?;
         let reader = arrow::csv::ReaderBuilder::new(schema)
             .with_header(true)
+            .with_delimiter(delimiter)
             .build(file)?;
         for batch in reader {
             batches.push(batch?);

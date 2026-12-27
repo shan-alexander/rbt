@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **`.tsv` bronze** — tab-separated files are now split on tabs. Before, a directory of
+  `.tsv` files built an empty table and reported success, and a single `.tsv` file failed.
+  Use `source_format: csv`, or omit it for a single `.tsv` file. A directory that mixes
+  `.csv` and `.tsv` now fails with `E_RBT_BRONZE_MIXED_DELIMITED` instead of silently
+  skipping the `.tsv` files; set `path_glob` or `force_scan: true` to say what to read.
 - **JSON / JSONL bronze with `paths:`** — `\uXXXX` escapes are decoded (`"caf\u00e9"` was
   landing as literal `caf\u00e9`, not `café`), and JSON `null` becomes SQL `NULL` instead of
   the text `null`. Both now match a scan without `paths:`. An invalid escape fails with
