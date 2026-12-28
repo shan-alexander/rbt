@@ -205,6 +205,12 @@ impl ModelSpec {
             .map_err(|e| anyhow::anyhow!("E_RBT_DAG_BUILDER: model '{name}': {e}"))?;
 
         let frontmatter = self.frontmatter.or(parsed_fm);
+        // An unknown parts_layout used to be ignored and the default layout written.
+        if let Some(layout) = frontmatter.as_ref().and_then(|f| f.parts_layout.as_deref()) {
+            crate::materializer::PartsLayout::parse(layout)
+                .with_context(|| format!("model '{name}'"))?;
+        }
+
         let materialization = frontmatter
             .as_ref()
             .and_then(|f| f.materialization.as_deref())
@@ -401,5 +407,25 @@ mod tests {
         let idx = dag.node_map["dim_entity"];
         assert_eq!(dag.graph[idx].layer, ModelLayer::Mart);
         Ok(())
+    }
+
+    #[test]
+    fn unknown_parts_layout_errors() {
+        let sql = "---\nparts_layout: hvie\n---\nSELECT 1 AS id";
+        let err = format!(
+            "{:#}",
+            DagBuilder::new()
+                .model(ModelSpec::sql("stg_a", sql))
+                .build()
+                .unwrap_err()
+        );
+        assert!(err.contains("E_RBT_LAYOUT"), "{err}");
+
+        let mut fm = StagingFrontmatter::default();
+        fm.parts_layout = Some("hive".into());
+        DagBuilder::new()
+            .model(ModelSpec::sql("stg_a", "SELECT 1 AS id").frontmatter(fm))
+            .build()
+            .unwrap();
     }
 }

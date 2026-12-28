@@ -37,6 +37,10 @@ All notable changes to this project are documented in this file.
   Such a column is nullable in the table, and rows without a value hold NULL.
 - `keyed_upsert` keeps two multi-column text keys apart when a value contains the
   control character `0x1f`; they could be taken for one key.
+- **Unknown `parts_layout`** — a model `parts_layout` or project
+  `materialize.default_parts_layout` that is not `parts`, `hive` or one of their aliases
+  now fails with `E_RBT_LAYOUT` when the project is loaded or compiled. Before, the value
+  was ignored and the default `parts` layout was written, with exit 0.
 - A column whose type changed since the table was written is named in the error.
 - **JSON / JSONL bronze with `paths:`** — `\uXXXX` escapes are decoded (`"caf\u00e9"` was
   landing as literal `caf\u00e9`, not `café`), and JSON `null` becomes SQL `NULL` instead of
