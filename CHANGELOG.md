@@ -12,6 +12,11 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Bronze files that are all zero bytes** — fail with `E_RBT_BRONZE_SCAN_EMPTY`, or give
+  the declared zero-row table under `on_missing: empty`. Before, a directory whose matching
+  files were all zero bytes, or a single zero-byte file, listed as a table with no columns
+  and the run reported success with 0 rows. A zero-byte file beside a file with data is
+  still skipped.
 - **`.tsv` bronze** — tab-separated files are now split on tabs. Before, a directory of
   `.tsv` files built an empty table and reported success, and a single `.tsv` file failed.
   Use `source_format: csv`, or omit it for a single `.tsv` file. A directory that mixes
