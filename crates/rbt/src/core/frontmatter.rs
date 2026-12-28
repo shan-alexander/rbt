@@ -37,40 +37,42 @@ impl fmt::Display for BronzeCheckMode {
 }
 
 /// Supported bronze file formats for staging lake scans (RBT-A10 adapter registry).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+///
+/// Deserialization delegates to [`SourceFormat::parse`], so YAML frontmatter, JSON, and
+/// programmatic parsing accept the same canonical names, aliases (e.g. `tsv`, `ndjson`,
+/// `pq`, `feather`, `text`, `protobin`, `htm`), and hyphen/case normalization, and fail
+/// closed with `E_RBT_SOURCE_FORMAT` on unknown format strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceFormat {
-    /// Newline-delimited JSON (also accepts alias `ndjson`).
-    #[serde(alias = "ndjson")]
+    /// Newline-delimited JSON (aliases: `ndjson`, `json_lines`).
     Jsonl,
     /// Single JSON document or JSON array of objects.
     Json,
+    /// Apache Parquet (alias: `pq`).
     Parquet,
+    /// Delimited text (alias: `tsv`; `.tsv` files split on tabs, otherwise commas).
     Csv,
-    /// Arrow IPC file (random-access footer).
-    #[serde(alias = "arrow", alias = "arrow_file", alias = "ipc")]
+    /// Arrow IPC file (random-access footer; aliases: `arrow`, `arrow_file`, `ipc`, `feather`).
     ArrowIpc,
-    /// Arrow IPC stream (append-friendly / WAL-style).
-    #[serde(alias = "arrow_stream", alias = "ipc_stream")]
+    /// Arrow IPC stream (append-friendly / WAL-style; aliases: `arrow_stream`, `ipc_stream`).
     ArrowIpcStream,
     /// Line-oriented application / server logs.
     Log,
-    /// Line-oriented text (llms.txt, docs dumps, structured line files).
+    /// Line-oriented text (llms.txt, docs dumps, structured line files; alias: `text`).
     Txt,
     /// TOML tables / array-of-tables as rows.
     Toml,
-    /// Length-delimited or whole-file protobuf blobs (opaque bronze).
+    /// Length-delimited or whole-file protobuf blobs (opaque bronze; aliases: `pb`, `proto`, `protobin`).
     ///
     /// Each file becomes one row: `_source_path` (Utf8) + `payload` (Binary).
     /// Typed decode of domain messages is a later step (Rust models / schema registry).
-    #[serde(alias = "pb", alias = "proto")]
     Protobuf,
-    /// Whole-file HTML as one row (`html` Utf8 + path/len) for SQL regexp — not a browser.
+    /// Whole-file HTML as one row (`html` Utf8 + path/len; alias: `htm`) for SQL regexp — not a browser.
     Html,
     /// Whole-file XML as one row (`xml` Utf8). Structure: pre-normalize to JSONL or SQL.
     Xml,
-    /// Whole-file robots.txt-style body (`body` Utf8) — one row per file.
-    #[serde(alias = "robots_txt")]
+    /// Whole-file robots.txt-style body (`body` Utf8; alias: `robots_txt`) — one row per file.
     Robots,
 }
 
@@ -177,6 +179,32 @@ impl SourceFormat {
 impl fmt::Display for SourceFormat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for SourceFormat {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct SourceFormatVisitor;
+
+        impl serde::de::Visitor<'_> for SourceFormatVisitor {
+            type Value = SourceFormat;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a bronze source_format name (e.g. parquet, csv, tsv, jsonl)")
+            }
+
+            fn visit_str<E>(self, v: &str) -> std::result::Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                SourceFormat::parse(v).map_err(E::custom)
+            }
+        }
+
+        deserializer.deserialize_str(SourceFormatVisitor)
     }
 }
 
@@ -733,5 +761,80 @@ mod tests {
             Path::new("/tmp"),
             "s3://bucket/bronze/x.jsonl"
         ));
+    }
+
+    #[test]
+    fn frontmatter_serde_accepts_all_try_parse_aliases() {
+        let cases = [
+            ("jsonl", SourceFormat::Jsonl),
+            ("ndjson", SourceFormat::Jsonl),
+            ("json_lines", SourceFormat::Jsonl),
+            ("json-lines", SourceFormat::Jsonl),
+            ("json", SourceFormat::Json),
+            ("parquet", SourceFormat::Parquet),
+            ("pq", SourceFormat::Parquet),
+            ("csv", SourceFormat::Csv),
+            ("tsv", SourceFormat::Csv),
+            ("TSV", SourceFormat::Csv),
+            ("arrow_ipc", SourceFormat::ArrowIpc),
+            ("arrow-ipc", SourceFormat::ArrowIpc),
+            ("arrow", SourceFormat::ArrowIpc),
+            ("arrow_file", SourceFormat::ArrowIpc),
+            ("ipc", SourceFormat::ArrowIpc),
+            ("feather", SourceFormat::ArrowIpc),
+            ("arrow_ipc_stream", SourceFormat::ArrowIpcStream),
+            ("arrow-ipc-stream", SourceFormat::ArrowIpcStream),
+            ("arrow_stream", SourceFormat::ArrowIpcStream),
+            ("ipc_stream", SourceFormat::ArrowIpcStream),
+            ("log", SourceFormat::Log),
+            ("txt", SourceFormat::Txt),
+            ("text", SourceFormat::Txt),
+            ("toml", SourceFormat::Toml),
+            ("protobuf", SourceFormat::Protobuf),
+            ("pb", SourceFormat::Protobuf),
+            ("proto", SourceFormat::Protobuf),
+            ("protobin", SourceFormat::Protobuf),
+            ("html", SourceFormat::Html),
+            ("htm", SourceFormat::Html),
+            ("xml", SourceFormat::Xml),
+            ("robots", SourceFormat::Robots),
+            ("robots_txt", SourceFormat::Robots),
+            ("robots-txt", SourceFormat::Robots),
+        ];
+
+        for (raw, expected) in cases {
+            assert_eq!(
+                SourceFormat::try_parse(raw),
+                Some(expected),
+                "try_parse({raw})"
+            );
+            let yaml = format!("source_format: {raw}\nscan_path: data/input\n");
+            let fm: StagingFrontmatter =
+                serde_yaml::from_str(&yaml).unwrap_or_else(|e| panic!("yaml for '{raw}': {e}"));
+            assert_eq!(fm.source_format, Some(expected), "yaml({raw})");
+        }
+    }
+
+    #[test]
+    fn source_format_serde_roundtrips_and_rejects_unknown_with_code() {
+        for &fmt in SourceFormat::ALL {
+            let json = serde_json::to_string(&fmt).unwrap();
+            let back: SourceFormat = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, fmt);
+
+            let yaml = serde_yaml::to_string(&fmt).unwrap();
+            let back_yaml: SourceFormat = serde_yaml::from_str(&yaml).unwrap();
+            assert_eq!(back_yaml, fmt);
+        }
+
+        let err = serde_yaml::from_str::<StagingFrontmatter>("source_format: bogus\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("E_RBT_SOURCE_FORMAT"), "{err}");
+
+        assert!(
+            serde_yaml::from_str::<StagingFrontmatter>("source_format: [not, a, string]\n")
+                .is_err()
+        );
     }
 }
