@@ -836,6 +836,11 @@ impl RbtProjectConfig {
             }
             config.fingerprint = config.fingerprint.with_env_overrides()?;
             config.scan = config.scan.with_env_overrides();
+            // An unknown default_parts_layout used to be ignored and the default written.
+            if let Some(layout) = config.materialize.default_parts_layout.as_deref() {
+                crate::materializer::PartsLayout::parse(layout)
+                    .context("materialize.default_parts_layout in rbt_project.yml")?;
+            }
             Ok(config)
         } else {
             match mode {
@@ -1392,5 +1397,54 @@ target_path: lake/gold
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn unknown_default_parts_layout_fails_load() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("rbt_project.yml"),
+            "name: p\nversion: 1\nmodels_dir: models\ntarget_path: target\nmaterialize:\n  default_parts_layout: hvie\n",
+        )
+        .unwrap();
+        let err = format!("{:#}", RbtProjectConfig::load(dir.path()).unwrap_err());
+        assert!(err.contains("E_RBT_LAYOUT"), "{err}");
+        assert!(err.contains("default_parts_layout"), "{err}");
+
+        std::fs::write(
+            dir.path().join("rbt_project.yml"),
+            "name: p\nversion: 1\nmodels_dir: models\ntarget_path: target\nmaterialize:\n  default_parts_layout: hive\n",
+        )
+        .unwrap();
+        let cfg = RbtProjectConfig::load(dir.path()).unwrap();
+        assert_eq!(
+            cfg.materialize.default_parts_layout.as_deref(),
+            Some("hive")
+        );
+    }
+
+    #[test]
+    fn unknown_model_parts_layout_fails_dag_build() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("rbt_project.yml"),
+            "name: p\nversion: 1\nmodels_dir: models\ntarget_path: target\n",
+        )
+        .unwrap();
+        let models = dir.path().join("models/staging");
+        std::fs::create_dir_all(&models).unwrap();
+        let sql = |layout: &str| {
+            format!(
+                "---\nmaterialization: scoped_replace\nparts_layout: {layout}\n---\nSELECT 1 AS id\n"
+            )
+        };
+        std::fs::write(models.join("stg_x.sql"), sql("hvie")).unwrap();
+        let cfg = RbtProjectConfig::load(dir.path()).unwrap();
+        let err = format!("{:#}", cfg.build_dag(dir.path(), None).unwrap_err());
+        assert!(err.contains("E_RBT_LAYOUT"), "{err}");
+        assert!(err.contains("stg_x"), "{err}");
+
+        std::fs::write(models.join("stg_x.sql"), sql("hive")).unwrap();
+        cfg.build_dag(dir.path(), None).unwrap();
     }
 }

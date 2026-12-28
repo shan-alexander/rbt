@@ -3,7 +3,7 @@ use super::frontmatter::{
     StagingFrontmatter,
 };
 use super::parser::{reject_unrendered_tags, DependencyRef, SqlModelParser};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use petgraph::algo::{is_cyclic_directed, toposort};
 use petgraph::graph::{DiGraph, NodeIndex};
 use serde::{Deserialize, Serialize};
@@ -305,6 +305,12 @@ impl ModelDag {
             .map_err(|e| anyhow::anyhow!("model '{}': {}", name, e))?;
         let layer = ModelLayer::from_name(&name);
         let description = frontmatter.as_ref().and_then(|f| f.description.clone());
+        // An unknown parts_layout used to be ignored and the default layout written.
+        if let Some(layout) = frontmatter.as_ref().and_then(|f| f.parts_layout.as_deref()) {
+            crate::materializer::PartsLayout::parse(layout)
+                .with_context(|| format!("model '{name}'"))?;
+        }
+
         // Frontmatter materialization overrides the positional default when set.
         let materialization = frontmatter
             .as_ref()
