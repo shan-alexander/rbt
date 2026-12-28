@@ -595,7 +595,8 @@ async fn register_parts_parquet(
 ///
 /// A listing reads one case-sensitive extension and skips every other file without a word,
 /// as well as files in subdirectories not named `key=value`. The scan path skips neither, so
-/// fail when the listing would read only some of the files, or none.
+/// fail when the listing would read only some of the files, or none. Also fail when every
+/// matching file is zero bytes: such files list as a table with no columns.
 ///
 /// `None` means DataFusion's own default: for a remote URI, which only DataFusion can list, and
 /// for a single file with an extension that no adapter claims.
@@ -613,6 +614,17 @@ fn local_listing_extension(path: &Path, format: SourceFormat) -> Result<Option<S
             .then(|| format!(".{ext}"))
     };
     if !path.is_dir() {
+        // A zero-byte file has no header and no rows. DataFusion lists it as a table
+        // with no columns, and the run succeeds with an empty, schemaless output.
+        if path.is_file() && known_extension(path).is_some() && is_zero_byte(path)? {
+            bail!(
+                "E_RBT_BRONZE_SCAN_EMPTY: {} file {} is zero bytes, so it has no schema and no \
+                 rows. Hint: check that the file was written completely, or set \
+                 on_missing: empty for optional artifact families.",
+                format,
+                path.display()
+            );
+        }
         return Ok(known_extension(path));
     }
 
@@ -622,6 +634,8 @@ fn local_listing_extension(path: &Path, format: SourceFormat) -> Result<Option<S
 
     let mut extensions = BTreeSet::new();
     let mut nested = None;
+    let mut matched = 0usize;
+    let mut zero_byte = 0usize;
     for file in &files {
         let Some(ext) = known_extension(file) else {
             continue;
@@ -642,6 +656,10 @@ fn local_listing_extension(path: &Path, format: SourceFormat) -> Result<Option<S
             nested.get_or_insert(file);
         }
         extensions.insert(ext);
+        matched += 1;
+        if is_zero_byte(file)? {
+            zero_byte += 1;
+        }
     }
 
     if let Some(file) = nested {
@@ -672,7 +690,24 @@ fn local_listing_extension(path: &Path, format: SourceFormat) -> Result<Option<S
             path.display()
         );
     }
+    if matched == zero_byte {
+        bail!(
+            "E_RBT_BRONZE_SCAN_EMPTY: every {} file under {} is zero bytes ({} file(s)), so \
+             they have no schema and no rows. Hint: check that the files were written \
+             completely, or set on_missing: empty for optional artifact families.",
+            format,
+            path.display(),
+            matched
+        );
+    }
     Ok(extensions.pop_first())
+}
+
+/// True when `path` is a regular file of length 0.
+fn is_zero_byte(path: &Path) -> Result<bool> {
+    let meta = std::fs::metadata(path)
+        .with_context(|| format!("E_RBT_BRONZE_IO: stat {}", path.display()))?;
+    Ok(meta.is_file() && meta.len() == 0)
 }
 
 /// Path A: materialize a DF listing provider, then return it for wrapping.
@@ -1273,6 +1308,37 @@ SELECT ticker, price FROM {{{{ source('bronze', 'raw_trades') }}}}
                 assert_eq!(count_rows(root, format, dir, optional).await?, 0);
             }
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn zero_byte_bronze_files_are_an_error_not_a_schemaless_table() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        write_bronze(root, "zero_csv/a.csv", "")?;
+        write_bronze(root, "zero_csv/b.csv", "")?;
+        write_bronze(root, "zero_jsonl/dt=1/a.jsonl", "")?;
+        write_bronze(root, "zero_pq/a.parquet", "")?;
+        write_bronze(root, "one_csv/a.csv", "")?;
+        write_bronze(root, "mixed_csv/a.csv", "id,name\n1,Ann\n")?;
+        write_bronze(root, "mixed_csv/b.csv", "")?;
+
+        let optional = "on_missing: empty\ncolumns:\n  id: { dtype: int64 }\n";
+        for (format, dir) in [
+            ("csv", "zero_csv"),
+            ("jsonl", "zero_jsonl"),
+            ("parquet", "zero_pq"),
+            ("csv", "one_csv/a.csv"),
+        ] {
+            let err = count_rows(root, format, dir, "").await.unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(msg.contains("E_RBT_BRONZE_SCAN_EMPTY"), "{dir}: {msg}");
+            assert!(msg.contains("zero bytes"), "{dir}: {msg}");
+            assert_eq!(count_rows(root, format, dir, optional).await?, 0, "{dir}");
+        }
+
+        // A zero-byte file beside one with data does not hide the data.
+        assert_eq!(count_rows(root, "csv", "mixed_csv", "").await?, 1);
         Ok(())
     }
 
