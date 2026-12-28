@@ -25,6 +25,11 @@ All notable changes to this project are documented in this file.
 - **Bronze directory with no matching files** — fails with `E_RBT_BRONZE_SCAN_EMPTY`, or gives
   the declared zero-row table under `on_missing: empty`. Before, `SELECT *` over an empty or
   wrongly typed directory built an empty table and reported success.
+- **Empty `*.parts` directory under `on_missing: empty`** — a parts directory with no
+  part yet (no `*.parquet`, or a manifest listing none) now gives the declared zero-row
+  table, like an absent path. Before, it failed with `E_RBT_PARTS` even when the source was
+  marked optional. Without `on_missing: empty` it still fails, and a manifest naming a part
+  that is not on disk still fails either way. New `scan::parts::has_no_parts`.
 - **Malformed JSONL in a bronze directory** — the parse error now fails the run. Before, it was
   logged at debug level and the directory was read again as `.json`, which matched no files and
   built an empty table.

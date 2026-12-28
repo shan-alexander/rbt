@@ -274,6 +274,30 @@ pub async fn register_bronze_for_model_scoped(
             && crate::scan::parts::manifest_path(&resolved).is_file();
 
     if parts_mode {
+        // A parts directory with no part yet holds no file of the declared format, which
+        // on_missing: empty covers like an absent path.
+        if on_missing == OnMissing::Empty && crate::scan::parts::has_no_parts(&resolved)? {
+            let provider = empty_memtable(fm, scope).with_context(|| {
+                format!(
+                    "model '{}': on_missing empty frame failed (no parts under {})",
+                    node.name,
+                    resolved.display()
+                )
+            })?;
+            return finish_register(
+                ctx,
+                registered,
+                key,
+                schema_name,
+                table_name,
+                node,
+                SourceFormat::Parquet,
+                resolved,
+                provider,
+                BronzeRegistrationMode::ScanMemTable,
+            )
+            .await;
+        }
         let provider = register_parts_parquet(ctx, &resolved)
             .await
             .with_context(|| {
@@ -1289,6 +1313,56 @@ SELECT ticker, price FROM {{{{ source('bronze', 'raw_trades') }}}}
         writer.write(&batch)?;
         writer.close()?;
         Ok(bytes)
+    }
+
+    #[tokio::test]
+    async fn empty_parts_directory_follows_on_missing() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("events.parts"))?;
+        let optional = "on_missing: empty\ncolumns:\n  id: { dtype: int64 }\n";
+
+        // Required by default: still an error.
+        let err = count_rows(root, "parquet", "events.parts", "")
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("E_RBT_PARTS"), "{err:#}");
+        // Optional: the declared zero-row table, like an absent path.
+        assert_eq!(
+            count_rows(root, "parquet", "events.parts", optional).await?,
+            0
+        );
+
+        // A manifest that lists no part is just as empty.
+        std::fs::write(
+            root.join("events.parts/_rbt_manifest.json"),
+            r#"{"parts":[]}"#,
+        )?;
+        assert_eq!(
+            count_rows(root, "parquet", "events.parts", optional).await?,
+            0
+        );
+
+        // A manifest naming a part that is not on disk is broken, not empty.
+        std::fs::write(
+            root.join("events.parts/_rbt_manifest.json"),
+            r#"{"parts":["part-0000000000001.parquet"]}"#,
+        )?;
+        let err = count_rows(root, "parquet", "events.parts", optional)
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("missing part"), "{err:#}");
+
+        // Once a part lands, its rows are read.
+        std::fs::write(
+            root.join("events.parts/part-0000000000001.parquet"),
+            one_row_parquet()?,
+        )?;
+        assert_eq!(
+            count_rows(root, "parquet", "events.parts", optional).await?,
+            1
+        );
+        Ok(())
     }
 
     #[tokio::test]

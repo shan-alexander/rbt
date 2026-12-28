@@ -61,7 +61,43 @@ pub fn is_parts_directory(path: &Path) -> bool {
 }
 
 /// List parquet part files in stable order (manifest order, else sorted names).
+///
+/// Fails with `E_RBT_PARTS` when the directory holds no part at all; see
+/// [`has_no_parts`] to tell that case apart from a broken one.
 pub fn list_part_files(parts_dir: &Path) -> Result<Vec<PathBuf>> {
+    let files = collect_part_files(parts_dir)?;
+    if files.is_empty() {
+        bail!(
+            "E_RBT_PARTS: no parquet parts under {} (no _rbt_manifest.json and no *.parquet)",
+            parts_dir.display()
+        );
+    }
+    Ok(files)
+}
+
+/// True when `parts_dir` is a directory that holds no part yet: no manifest and no
+/// `*.parquet` file, or a manifest that lists no part.
+///
+/// A missing directory, an unreadable or malformed manifest, or a manifest naming a part
+/// that is not on disk is an error, not "no parts".
+///
+/// ```
+/// use rbt::scan::parts::has_no_parts;
+///
+/// let dir = tempfile::tempdir().unwrap();
+/// assert!(has_no_parts(dir.path()).unwrap());
+///
+/// std::fs::write(dir.path().join("part-0000000000001.parquet"), b"").unwrap();
+/// assert!(!has_no_parts(dir.path()).unwrap());
+///
+/// assert!(has_no_parts(&dir.path().join("absent")).is_err());
+/// ```
+pub fn has_no_parts(parts_dir: &Path) -> Result<bool> {
+    Ok(collect_part_files(parts_dir)?.is_empty())
+}
+
+/// Part files in stable order, possibly none.
+fn collect_part_files(parts_dir: &Path) -> Result<Vec<PathBuf>> {
     if !parts_dir.is_dir() {
         bail!("E_RBT_PARTS: not a directory: {}", parts_dir.display());
     }
@@ -101,12 +137,6 @@ pub fn list_part_files(parts_dir: &Path) -> Result<Vec<PathBuf>> {
         })
         .collect();
     files.sort();
-    if files.is_empty() {
-        bail!(
-            "E_RBT_PARTS: no parquet parts under {} (no _rbt_manifest.json and no *.parquet)",
-            parts_dir.display()
-        );
-    }
     Ok(files)
 }
 
