@@ -48,6 +48,11 @@ All notable changes to this project are documented in this file.
   the text `null`. Both now match a scan without `paths:`. An invalid escape fails with
   `E_RBT_JSON_ESCAPE` and names the path and row. Tables already written keep the old text
   until they are rebuilt.
+- **`source_format` frontmatter aliases** — `source_format: tsv` and the other aliases
+  accepted by `SourceFormat::try_parse` (`pq`, `json_lines`, `feather`, `text`,
+  `protobin`, `htm`, plus hyphen/case variants like `arrow-ipc`) now deserialize in SQL
+  frontmatter instead of failing YAML parsing. Unknown `source_format` values in frontmatter
+  now fail with `E_RBT_SOURCE_FORMAT`.
 
 ## [0.13.0] — 2026-09-14
 
