@@ -1,6 +1,7 @@
 //! `rbt::engine`: Apache DataFusion query engine integration, bronze registration, and DAG execution.
 
 pub mod bronze;
+mod json_listing;
 pub mod pipeline;
 pub mod rust_model;
 pub mod sk_registry;

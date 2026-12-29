@@ -30,6 +30,12 @@ All notable changes to this project are documented in this file.
   table, like an absent path. Before, it failed with `E_RBT_PARTS` even when the source was
   marked optional. Without `on_missing: empty` it still fails, and a manifest naming a part
   that is not on disk still fails either way. New `scan::parts::has_no_parts`.
+- **Invalid JSON in bronze listings** — each file read with `source_format: json` must contain
+  exactly one JSON array. Malformed documents, trailing content, whitespace-only files, and
+  top-level objects or scalars now fail with `E_RBT_BRONZE_JSON`, which names the file. Before,
+  the run could report success with missing rows. This applies to local paths, `file://` URIs,
+  and object stores, and adds one streaming read per non-empty JSON file. Zero-byte files and
+  local `force_scan: true` keep their existing behavior.
 - **Malformed JSONL in a bronze directory** — the parse error now fails the run. Before, it was
   logged at debug level and the directory was read again as `.json`, which matched no files and
   built an empty table.
