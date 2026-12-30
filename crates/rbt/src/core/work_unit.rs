@@ -733,10 +733,12 @@ mod tests {
         let scope = RunScope::new()
             .with_var_multi("entity", ["a", "b", "c", "d"])
             .unwrap();
-        let mut conc = ConcurrencyConfig::default();
-        conc.enabled = true;
-        conc.strategy = ExecutionStrategy::Partition;
-        conc.multi_value_fanout_threshold = 4;
+        let conc = ConcurrencyConfig {
+            enabled: true,
+            strategy: ExecutionStrategy::Partition,
+            multi_value_fanout_threshold: 4,
+            ..Default::default()
+        };
         let plan = plan_execution(&dag, &scope, &conc).unwrap();
         assert_eq!(plan.partition_slice_count(), 4);
         assert_eq!(plan.units.len(), 4);

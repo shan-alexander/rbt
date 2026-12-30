@@ -421,8 +421,10 @@ mod tests {
         );
         assert!(err.contains("E_RBT_LAYOUT"), "{err}");
 
-        let mut fm = StagingFrontmatter::default();
-        fm.parts_layout = Some("hive".into());
+        let fm = StagingFrontmatter {
+            parts_layout: Some("hive".into()),
+            ..Default::default()
+        };
         DagBuilder::new()
             .model(ModelSpec::sql("stg_a", "SELECT 1 AS id").frontmatter(fm))
             .build()
