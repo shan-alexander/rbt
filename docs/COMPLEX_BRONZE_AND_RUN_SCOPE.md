@@ -14,7 +14,7 @@ Product goal: turn **multi-artifact Hive-ish bronze trees** into reliable **silv
 # rbt_project.yml
 scan:
   spill_arrow_ipc: true          # Arrow multi-file safety (default)
-  reuse_register: true           # reuse spill when bronze path_stat matches (default)
+  reuse_register: true           # reuse spill when bronze path_stat and scan settings match (default)
   spill_dir: .rbt/bronze_spill
 
 # Staging frontmatter — recommended Parquet bronze

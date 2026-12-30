@@ -37,6 +37,11 @@ All notable changes to this project are documented in this file.
   extensions are read. A directory that mixes extensions of one format, or keeps files in
   subdirectories not named `key=value`, fails with `E_RBT_BRONZE_PARTIAL_LISTING`; those files
   were left out before. Set `force_scan: true` to read them all.
+- **Bronze spill cache after scan settings change** — the Arrow IPC spill cache is reused only
+  when the source files and the scan settings that shape the stored data are unchanged
+  (`partition_by`, injected source columns, `scan_order`, and decoding settings). Before, a
+  changed setting could silently reuse the old spill with missing or stale columns. Caches
+  written by earlier versions are rebuilt once.
 - **Unrendered template tags fail when the project compiles** (`E_RBT_TEMPLATE_TAG`). Only
   `{{ ref('model') }}` and `{{ source('schema', 'table') }}` are replaced in model SQL. Any
   other tag used to pass `compile` and reach the SQL engine as text; inside quotes
