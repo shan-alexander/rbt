@@ -125,7 +125,7 @@
 //! `with_var_multi` bind hive **IN** filters. Showcase:
 //! `examples/a1_multi_value_scope`.
 
-#![doc(html_root_url = "https://docs.rs/rbt-datalake/0.13.0")]
+#![doc(html_root_url = "https://docs.rs/rbt-datalake/0.13.1")]
 
 pub mod core;
 pub mod engine;

@@ -2,7 +2,7 @@
 
 **Medallion SQL DAGs** for filesystem / object-storage lakes: bronze files → silver → gold, with dbt-shaped models, frontmatter contracts, and in-process DataFusion execution.
 
-> **Status:** **`0.13.0`.** One package: **library + CLI binary `rbt`** (`rbt-datalake` on crates.io). Medallion **SQL + Rust** DAGs: bronze → silver/gold Parquet (DataFusion), multi-value run scope, RBT-C WorkUnits/`--jobs`, scoped_replace, keyed_upsert, **surrogate keys** (hash + MIISK), skip identity, named **`Pipeline` IR**, alias materialize, bronze register reuse, receipts/`--json`, fingerprints, consolidate. **Embeddable** via `rbt::prelude`, `RbtError`, feature flags, `DagBuilder`, lake `ops`, host UDFs, bronze adapters, and **Design B** `RustModel` (+ `execute_partition`).
+> **Status:** **`0.13.1`.** One package: **library + CLI binary `rbt`** (`rbt-datalake` on crates.io). Medallion **SQL + Rust** DAGs: bronze → silver/gold Parquet (DataFusion), multi-value run scope, RBT-C WorkUnits/`--jobs`, scoped_replace, keyed_upsert, **surrogate keys** (hash + MIISK), skip identity, named **`Pipeline` IR**, alias materialize, bronze register reuse, receipts/`--json`, fingerprints, consolidate. **Embeddable** via `rbt::prelude`, `RbtError`, feature flags, `DagBuilder`, lake `ops`, host UDFs, bronze adapters, and **Design B** `RustModel` (+ `execute_partition`).
 
 ## Why rbt
 

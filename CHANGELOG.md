@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.13.1] — 2026-12-30
+
+Bronze listing and JSON correctness, fail-closed frontmatter, and faster `keyed_upsert`.
+
 ### Changed
 
 - `keyed_upsert` merges a column at a time instead of building a map of
