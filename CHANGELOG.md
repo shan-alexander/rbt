@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Documentation and Cargo manifests** — fixed unresolved rustdoc links and removed unused
+  and redundant manifest entries, including the unused direct `sqlparser` 0.47 dependency
+  and the unused workspace `prost` declaration. The repository URL remains unchanged.
+
 ## [0.13.1] — 2026-12-30
 
 Bronze listing and JSON correctness, fail-closed frontmatter, and faster `keyed_upsert`.

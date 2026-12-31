@@ -3,7 +3,7 @@
 //! Path: create namespace/table → write data files via `DataFileWriter` →
 //! `Transaction::fast_append` → `commit(catalog)` → load/read.
 //!
-//! Uses in-process [`MemoryCatalog`] with a **filesystem warehouse** under the
+//! Uses in-process [`iceberg::MemoryCatalog`] with a **filesystem warehouse** under the
 //! table root (durable on disk). This is a real snapshot commit through the
 //! official `iceberg` crate — **not** a hand-rolled JSON metadata layout.
 //!
@@ -523,7 +523,7 @@ fn align_batch_to_schema(batch: RecordBatch, target: &Arc<ArrowSchema>) -> Resul
 }
 
 /// Verify proof gate from a **metadata file path** (MemoryCatalog is process-local;
-/// reload via [`StaticTable`] + filesystem FileIO).
+/// reload via [`iceberg::table::StaticTable`] + filesystem FileIO).
 pub async fn verify_iceberg_catalog_table(
     metadata_location: &str,
     namespace: &str,

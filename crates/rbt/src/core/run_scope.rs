@@ -558,7 +558,7 @@ impl RunScope {
     }
 
     /// Backward-compatible: equality-only map (multi keys omitted — use
-    /// [`effective_partition_filters`] for full A1).
+    /// [`Self::effective_partition_filters`] for full A1).
     pub fn effective_require_partitions(
         &self,
         partition_by: &[String],

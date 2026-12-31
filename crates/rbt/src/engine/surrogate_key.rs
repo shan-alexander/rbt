@@ -39,13 +39,13 @@ pub const SK_NULL_TOKEN: &str = "_rbt_sk_null_";
 /// Supported algorithms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SkAlgo {
-    /// BLAKE3 truncated to 128 bits → [`DataType::FixedSizeBinary`](16). Default.
+    /// BLAKE3 truncated to 128 bits → [`DataType::FixedSizeBinary(16)`](DataType::FixedSizeBinary). Default.
     Balanced,
     /// xxHash3-64 → [`DataType::Int64`]. Opt-in for bounded N.
     Fast64,
-    /// Full BLAKE3-256 → [`DataType::FixedSizeBinary`](32).
+    /// Full BLAKE3-256 → [`DataType::FixedSizeBinary(32)`](DataType::FixedSizeBinary).
     Safe256,
-    /// MD5-128 for dbt parity → [`DataType::FixedSizeBinary`](16).
+    /// MD5-128 for dbt parity → [`DataType::FixedSizeBinary(16)`](DataType::FixedSizeBinary).
     CompatMd5,
     /// Durable MIISK Int64 via NK→SK registry (materialize stamp only; not a pure SQL UDF).
     Integer,

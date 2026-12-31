@@ -917,7 +917,7 @@ impl TransformationEngine {
             .await
     }
 
-    /// Like [`execute_dag`] but with an explicit [`MaterializeConfig`] (tests / library).
+    /// Like [`Self::execute_dag`] but with an explicit [`MaterializeConfig`] (tests / library).
     pub async fn execute_dag_with_materialize(
         &self,
         dag: &ModelDag,
