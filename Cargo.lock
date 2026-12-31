@@ -1150,7 +1150,7 @@ dependencies = [
  "parquet",
  "rand",
  "regex",
- "sqlparser 0.61.0",
+ "sqlparser",
  "tempfile",
  "tokio",
  "url",
@@ -1226,7 +1226,7 @@ dependencies = [
  "parquet",
  "paste",
  "recursive",
- "sqlparser 0.61.0",
+ "sqlparser",
  "tokio",
  "web-time",
 ]
@@ -1427,7 +1427,7 @@ dependencies = [
  "paste",
  "recursive",
  "serde_json",
- "sqlparser 0.61.0",
+ "sqlparser",
 ]
 
 [[package]]
@@ -1764,7 +1764,7 @@ dependencies = [
  "log",
  "recursive",
  "regex",
- "sqlparser 0.61.0",
+ "sqlparser",
 ]
 
 [[package]]
@@ -3432,7 +3432,6 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "sha2",
- "sqlparser 0.47.0",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
@@ -3887,15 +3886,6 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "sqlparser"
-version = "0.47.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "295e9930cd7a97e58ca2a070541a3ca502b17f5d1fa7157376d0fabd85324f25"
-dependencies = [
- "log",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 //! Bronze adapter trait + registry (RBT-A10 / A10.12 host injection).
 //!
-//! [`LakeScanner`] lists files and enriches batches (hive partitions, `_source_path`,
+//! [`super::LakeScanner`] lists files and enriches batches (hive partitions, `_source_path`,
 //! optional `_ingest_seq`). Per-file decode is delegated to a [`BronzeAdapter`] looked up
 //! by [`SourceFormat`], or a host [`NamedBronzeAdapter`] via `frontmatter.adapter`.
 //!

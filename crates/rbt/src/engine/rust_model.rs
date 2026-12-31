@@ -42,8 +42,8 @@
 //! - opens **only that part’s** upstream data ([`PartitionInput`])
 //! - writes one gold/silver part via existing `scoped_replace`
 //!
-//! Default [`execute_partition`] returns `E_RBT_RUST_PARTITION` “not implemented”;
-//! the engine **falls back** to [`execute`] with a narrowed scope (compat).
+//! Default [`RustModel::execute_partition`] returns `E_RBT_RUST_PARTITION` “not implemented”;
+//! the engine **falls back** to [`RustModel::execute`] with a narrowed scope (compat).
 //!
 //! ### Host example (partition-local)
 //!
@@ -137,7 +137,7 @@ pub use crate::core::work_unit::ParallelContract as RustParallelContract;
 /// 1. **Always** implement [`name`](Self::name), [`output_schema`](Self::output_schema),
 ///    [`execute`](Self::execute).
 /// 2. For partition-local lakes, also implement [`parallel_contract`](Self::parallel_contract)
-///    and [`execute_partition`](Self::execute_partition).
+///    and [`Self::execute_partition`](Self::execute_partition).
 /// 3. Prefer returning [`RustModelOutput::Stream`] from both paths for large data.
 /// 4. Do not hold full upstream tables in RAM when a stream or partition input is available.
 ///
@@ -184,7 +184,7 @@ pub trait RustModel: Send + Sync {
     /// [`RustModelContext::session`]. Used when:
     /// - concurrency fan-out is off, or
     /// - the model is not partition-local, or
-    /// - [`execute_partition`] is not overridden (engine falls back here).
+    /// - [`Self::execute_partition`] is not overridden (engine falls back here).
     async fn execute(&self, ctx: &RustModelContext<'_>) -> Result<RustModelOutput>;
 
     /// Declares parallel safety for the WorkUnit planner and engine (RBT-C Phase 2).
@@ -207,11 +207,11 @@ pub trait RustModel: Send + Sync {
     ///   (or returns success).
     ///
     /// Default implementation returns `E_RBT_RUST_PARTITION` with “not implemented”;
-    /// the engine then falls back to [`execute`] with a scope narrowed to this partition.
+    /// the engine then falls back to [`Self::execute`] with a scope narrowed to this partition.
     ///
     /// # Arguments
     ///
-    /// * `ctx` — same session context as [`execute`] (tables registered; prefer `input`)
+    /// * `ctx` — same session context as [`Self::execute`] (tables registered; prefer `input`)
     /// * `part` — key bindings for this unit (e.g. `symbol=NVDA`)
     /// * `input` — **one partition’s** batches/stream/paths (engine-built when possible)
     ///

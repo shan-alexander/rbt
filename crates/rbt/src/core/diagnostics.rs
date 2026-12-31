@@ -17,7 +17,7 @@ pub struct ErrorReport {
     pub what_failed: String,
     pub context: Vec<ContextField>,
     pub how_to_fix: Vec<String>,
-    /// Full multi-line human message (same as [`Display`]).
+    /// Full multi-line human message (output of [`ErrorReport::render`], stored by [`ErrorReport::finish`]).
     pub message: String,
 }
 
