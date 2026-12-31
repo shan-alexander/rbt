@@ -828,11 +828,13 @@ mod tests {
         let f = bronze.join("works.jsonl");
         fs::write(&f, "{\"id\":1}\n").unwrap();
 
-        let mut config = RbtProjectConfig::default();
-        config.fingerprint = FingerprintConfig {
-            mode: FingerprintMode::ContentHash,
-            algo: FingerprintAlgo::Blake3,
-            max_bytes_per_file: 0,
+        let config = RbtProjectConfig {
+            fingerprint: FingerprintConfig {
+                mode: FingerprintMode::ContentHash,
+                algo: FingerprintAlgo::Blake3,
+                max_bytes_per_file: 0,
+            },
+            ..Default::default()
         };
 
         let sql = r#"---

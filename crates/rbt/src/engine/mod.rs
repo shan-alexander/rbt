@@ -3783,9 +3783,11 @@ SELECT ticker, price, volume FROM {{ source('bronze', 'raw_stock_trades') }}
 
         let temp = tempfile::tempdir()?;
         let dest = temp.path().join("stg_parts.parquet");
-        let mut fm = StagingFrontmatter::default();
-        fm.partition_by = Some(vec!["entity".into()]);
-        fm.part_key = Some(vec!["entity".into()]);
+        let fm = StagingFrontmatter {
+            partition_by: Some(vec!["entity".into()]),
+            part_key: Some(vec!["entity".into()]),
+            ..Default::default()
+        };
 
         let dag = DagBuilder::new()
             .model(
@@ -3877,10 +3879,12 @@ SELECT ticker, price, volume FROM {{ source('bronze', 'raw_stock_trades') }}
 
         let temp = tempfile::tempdir()?;
         let dest = temp.path().join("tf_per_entity.parquet");
-        let mut fm = StagingFrontmatter::default();
-        fm.partition_by = Some(vec!["entity".into()]);
-        fm.part_key = Some(vec!["entity".into()]);
-        fm.materialization = Some("scoped_replace".into());
+        let fm = StagingFrontmatter {
+            partition_by: Some(vec!["entity".into()]),
+            part_key: Some(vec!["entity".into()]),
+            materialization: Some("scoped_replace".into()),
+            ..Default::default()
+        };
 
         let dag = DagBuilder::new()
             .model(
@@ -3942,12 +3946,14 @@ SELECT ticker, price, volume FROM {{ source('bronze', 'raw_stock_trades') }}
             writeln!(f, r#"{{"entity":"{ent}","n":1}}"#)?;
         }
         let dest = temp.path().join("stg_e.parquet");
-        let mut fm = StagingFrontmatter::default();
-        fm.source_format = Some(crate::core::frontmatter::SourceFormat::Jsonl);
-        fm.scan_path = Some(bronze.to_string_lossy().into());
-        fm.partition_by = Some(vec!["entity".into()]);
-        fm.part_key = Some(vec!["entity".into()]);
-        fm.materialization = Some("scoped_replace".into());
+        let fm = StagingFrontmatter {
+            source_format: Some(crate::core::frontmatter::SourceFormat::Jsonl),
+            scan_path: Some(bronze.to_string_lossy().into()),
+            partition_by: Some(vec!["entity".into()]),
+            part_key: Some(vec!["entity".into()]),
+            materialization: Some("scoped_replace".into()),
+            ..Default::default()
+        };
 
         let mut dag = ModelDag::new();
         let sql = r#"SELECT * FROM {{ source('bronze', 'events') }}"#;

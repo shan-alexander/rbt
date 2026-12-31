@@ -206,7 +206,7 @@ mod tests {
         let custom = temp.path().join("lake").join(".rbt_wap");
         let final_p = temp.path().join("lake").join("silver").join("m.parquet");
         let paths = WapModelPaths::for_model_with_root(&custom, "wap_9", "m", &final_p);
-        assert!(paths.stage_path.starts_with(&custom.join("wap_9")));
+        assert!(paths.stage_path.starts_with(custom.join("wap_9")));
         assert_eq!(paths.final_path, final_p);
     }
 
