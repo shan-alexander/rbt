@@ -12,6 +12,12 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Bronze listings over `file://` and object stores** — URI paths now get the same checks as
+  local paths, using the object store registered in the DataFusion session. `.ndjson`, `.pq`,
+  `.tsv` and upper-case extensions are read; directories with no matching files, only
+  zero-byte files, or files a listing would skip now fail instead of silently returning empty
+  or partial tables. A missing object store or a listing error is reported as
+  `E_RBT_BRONZE_IO`, even under `on_missing: empty`.
 - **Bronze files that are all zero bytes** — fail with `E_RBT_BRONZE_SCAN_EMPTY`, or give
   the declared zero-row table under `on_missing: empty`. Before, a directory whose matching
   files were all zero bytes, or a single zero-byte file, listed as a table with no columns

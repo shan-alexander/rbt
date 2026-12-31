@@ -366,7 +366,12 @@ pub async fn register_bronze_for_model_scoped(
             }
         }
     } else {
-        let listed = match local_listing_extension(&resolved, format) {
+        let extension = if crate::core::paths::is_remote_uri(&path_str) {
+            remote_listing_extension(ctx, &path_str, format).await
+        } else {
+            local_listing_extension(&resolved, format)
+        };
+        let listed = match extension {
             Ok(ext) => listing_table_provider(ctx, &path_str, format, ext.as_deref()).await,
             Err(e) => Err(e),
         };
@@ -615,6 +620,165 @@ async fn register_parts_parquet(
         })
 }
 
+fn listing_extensions(format: SourceFormat) -> &'static [&'static str] {
+    crate::scan::adapter::builtin_adapters()
+        .iter()
+        .find(|a| a.format() == format)
+        .map(|a| a.extensions())
+        .unwrap_or_default()
+}
+
+fn known_listing_extension(file: &Path, known: &[&str]) -> Option<String> {
+    let ext = file.extension()?.to_str()?;
+    known
+        .iter()
+        .any(|k| k.eq_ignore_ascii_case(ext))
+        .then(|| format!(".{ext}"))
+}
+
+fn single_file_listing_extension(
+    file: &Path,
+    display: &Path,
+    format: SourceFormat,
+    is_file: bool,
+    is_zero: impl FnOnce() -> Result<bool>,
+) -> Result<Option<String>> {
+    let ext = known_listing_extension(file, listing_extensions(format));
+    // A zero-byte file has no header and no rows. DataFusion lists it as a table
+    // with no columns, and the run succeeds with an empty, schemaless output.
+    if is_file && ext.is_some() && is_zero()? {
+        bail!(
+            "E_RBT_BRONZE_SCAN_EMPTY: {} file {} is zero bytes, so it has no schema and no \
+             rows. Hint: check that the file was written completely, or set \
+             on_missing: empty for optional artifact families.",
+            format,
+            display.display()
+        );
+    }
+    Ok(ext)
+}
+
+/// Shared checks for one directory, on the local filesystem or in an object store.
+/// Files are consumed one at a time.
+struct DirectoryListing<'a> {
+    path: &'a Path,
+    format: SourceFormat,
+    known: &'static [&'static str],
+    extensions: BTreeSet<String>,
+    nested: Option<String>,
+    matched: usize,
+    zero_byte: usize,
+    remote: bool,
+}
+
+impl<'a> DirectoryListing<'a> {
+    fn new(path: &'a Path, format: SourceFormat, remote: bool) -> Self {
+        Self {
+            path,
+            format,
+            known: listing_extensions(format),
+            extensions: BTreeSet::new(),
+            nested: None,
+            matched: 0,
+            zero_byte: 0,
+            remote,
+        }
+    }
+
+    /// `file` is the full local path, or the path relative to the scan URI for an object store.
+    fn record<'d>(
+        &mut self,
+        file: &Path,
+        dirs: impl Iterator<Item = std::borrow::Cow<'d, str>>,
+        is_zero: impl FnOnce() -> Result<bool>,
+    ) -> Result<()> {
+        let Some(ext) = known_listing_extension(file, self.known) else {
+            return Ok(());
+        };
+        let mut non_hive = false;
+        for dir in dirs {
+            if dir.contains('=') {
+                continue;
+            }
+            // Bookkeeping such as _delta_log/ or .ipynb_checkpoints/ is not bronze.
+            if dir.starts_with(['_', '.']) {
+                return Ok(());
+            }
+            non_hive = true;
+        }
+        if non_hive && self.nested.is_none() {
+            self.nested = Some(if self.remote {
+                let base = self.path.to_string_lossy();
+                format!("{}/{}", base.trim_end_matches('/'), file.display())
+            } else {
+                file.display().to_string()
+            });
+        }
+        self.extensions.insert(ext);
+        self.matched += 1;
+        if is_zero()? {
+            self.zero_byte += 1;
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<Option<String>> {
+        let path = self.path;
+        let format = self.format;
+        if let Some(file) = &self.nested {
+            // The scanner reads only local files, so do not suggest it for an object store.
+            let hint = if self.remote {
+                "Hint: point scan_path at the directory that holds the files."
+            } else {
+                "Hint: point scan_path at the directory that holds the files, or set \
+                 force_scan: true to read them all."
+            };
+            bail!(
+                "E_RBT_BRONZE_PARTIAL_LISTING: {} is in a subdirectory of scan_path {} that is not \
+                 named key=value, and a listing skips it. {}",
+                file,
+                path.display(),
+                hint
+            );
+        }
+        if self.extensions.len() > 1 {
+            let hint = if self.remote {
+                "Hint: keep one extension per directory, or point scan_path at a single file."
+            } else {
+                "Hint: set path_glob to select one kind, or force_scan: true to read them all."
+            };
+            bail!(
+                "E_RBT_BRONZE_PARTIAL_LISTING: {} holds {} files with different extensions ({}), \
+                 and one listing can read only one of them. {}",
+                path.display(),
+                format,
+                self.extensions.into_iter().collect::<Vec<_>>().join(", "),
+                hint
+            );
+        }
+        if self.extensions.is_empty() {
+            bail!(
+                "E_RBT_BRONZE_SCAN_EMPTY: no {} files (.{}) under {}. Hint: check scan_path and \
+                 source_format, or set on_missing: empty for optional artifact families.",
+                format,
+                self.known.join(", ."),
+                path.display()
+            );
+        }
+        if self.matched == self.zero_byte {
+            bail!(
+                "E_RBT_BRONZE_SCAN_EMPTY: every {} file under {} is zero bytes ({} file(s)), so \
+                 they have no schema and no rows. Hint: check that the files were written \
+                 completely, or set on_missing: empty for optional artifact families.",
+                format,
+                path.display(),
+                self.matched
+            );
+        }
+        Ok(self.extensions.pop_first())
+    }
+}
+
 /// File extension (with the dot) that a DataFusion listing of a local `path` has to use.
 ///
 /// A listing reads one case-sensitive extension and skips every other file without a word,
@@ -622,109 +786,127 @@ async fn register_parts_parquet(
 /// fail when the listing would read only some of the files, or none. Also fail when every
 /// matching file is zero bytes: such files list as a table with no columns.
 ///
-/// `None` means DataFusion's own default: for a remote URI, which only DataFusion can list, and
-/// for a single file with an extension that no adapter claims.
+/// `None` means DataFusion's own default, for a single file with an extension that no adapter
+/// claims.
 fn local_listing_extension(path: &Path, format: SourceFormat) -> Result<Option<String>> {
-    let known = crate::scan::adapter::builtin_adapters()
-        .iter()
-        .find(|a| a.format() == format)
-        .map(|a| a.extensions())
-        .unwrap_or_default();
-    let known_extension = |f: &Path| {
-        let ext = f.extension()?.to_str()?;
-        known
-            .iter()
-            .any(|k| k.eq_ignore_ascii_case(ext))
-            .then(|| format!(".{ext}"))
-    };
     if !path.is_dir() {
-        // A zero-byte file has no header and no rows. DataFusion lists it as a table
-        // with no columns, and the run succeeds with an empty, schemaless output.
-        if path.is_file() && known_extension(path).is_some() && is_zero_byte(path)? {
-            bail!(
-                "E_RBT_BRONZE_SCAN_EMPTY: {} file {} is zero bytes, so it has no schema and no \
-                 rows. Hint: check that the file was written completely, or set \
-                 on_missing: empty for optional artifact families.",
-                format,
-                path.display()
-            );
-        }
-        return Ok(known_extension(path));
+        return single_file_listing_extension(path, path, format, path.is_file(), || {
+            is_zero_byte(path)
+        });
     }
 
     let mut files = Vec::new();
     crate::scan::collect_files(path, &mut files)
         .with_context(|| format!("E_RBT_BRONZE_IO: list {}", path.display()))?;
 
-    let mut extensions = BTreeSet::new();
-    let mut nested = None;
-    let mut matched = 0usize;
-    let mut zero_byte = 0usize;
+    let mut listing = DirectoryListing::new(path, format, false);
     for file in &files {
-        let Some(ext) = known_extension(file) else {
-            continue;
-        };
         let dirs = file
             .parent()
             .and_then(|d| d.strip_prefix(path).ok())
             .into_iter()
             .flat_map(Path::components)
-            .map(|c| c.as_os_str().to_string_lossy())
-            .filter(|d| !d.contains('='))
-            .collect::<Vec<_>>();
-        // Bookkeeping such as _delta_log/ or .ipynb_checkpoints/ is not bronze.
-        if dirs.iter().any(|d| d.starts_with(['_', '.'])) {
-            continue;
-        }
-        if !dirs.is_empty() {
-            nested.get_or_insert(file);
-        }
-        extensions.insert(ext);
-        matched += 1;
-        if is_zero_byte(file)? {
-            zero_byte += 1;
+            .map(|c| c.as_os_str().to_string_lossy());
+        listing.record(file, dirs, || is_zero_byte(file))?;
+    }
+    listing.finish()
+}
+
+/// The same checks as local listings, using the object store that DataFusion itself reads
+/// the URI from. A store that is missing or cannot be listed is an error.
+async fn remote_listing_extension(
+    ctx: &SessionContext,
+    scan_path: &str,
+    format: SourceFormat,
+) -> Result<Option<String>> {
+    use datafusion::datasource::listing::ListingTableUrl;
+    use datafusion::object_store::{Error as ObjectStoreError, ObjectStoreExt};
+    use futures::TryStreamExt;
+
+    let path = Path::new(scan_path);
+    let url = ListingTableUrl::parse(scan_path)
+        .with_context(|| format!("E_RBT_BRONZE_PATH: invalid bronze scan_path {scan_path}"))?;
+    let store = ctx
+        .runtime_env()
+        .object_store(url.object_store())
+        .with_context(|| {
+            format!(
+                "E_RBT_BRONZE_IO: cannot access bronze scan_path {scan_path}. \
+                 Hint: register an object store for this URI in the DataFusion session."
+            )
+        })?;
+
+    // As in DataFusion, a URI without a trailing slash names one object if it exists;
+    // otherwise it may name a directory.
+    if !url.is_collection() {
+        match store.head(url.prefix()).await {
+            Ok(meta) => {
+                return single_file_listing_extension(
+                    Path::new(meta.location.as_ref()),
+                    path,
+                    format,
+                    true,
+                    || Ok(meta.size == 0),
+                );
+            }
+            Err(ObjectStoreError::NotFound { .. }) => {}
+            Err(e) => {
+                return Err(anyhow::Error::new(e)).with_context(|| {
+                    format!("E_RBT_BRONZE_IO: stat bronze scan_path {scan_path}")
+                });
+            }
         }
     }
 
-    if let Some(file) = nested {
+    let mut listing = DirectoryListing::new(path, format, true);
+    let mut stream = store.list(Some(url.prefix()));
+    let mut objects = 0usize;
+    while let Some(meta) = stream
+        .try_next()
+        .await
+        .with_context(|| format!("E_RBT_BRONZE_IO: list {scan_path}"))?
+    {
+        objects += 1;
+        let prefix = url.prefix().as_ref();
+        let location = meta.location.as_ref();
+        let relative = if prefix.is_empty() {
+            location
+        } else if let Some(relative) = location
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_prefix('/'))
+        {
+            relative
+        } else if location == prefix {
+            // The object itself, returned when listing a prefix with the same name.
+            if meta.size == 0 {
+                continue;
+            }
+            bail!(
+                "E_RBT_BRONZE_PARTIAL_LISTING: {scan_path} lists an object with the same name as \
+                 the directory prefix. Hint: point scan_path at the object without a trailing \
+                 slash, or move the object out of the prefix."
+            );
+        } else {
+            bail!(
+                "E_RBT_BRONZE_IO: list {scan_path} returned an object outside the prefix: \
+                 {location}"
+            );
+        };
+        let dirs = relative
+            .rsplit_once('/')
+            .into_iter()
+            .flat_map(|(dirs, _)| dirs.split('/'))
+            .map(std::borrow::Cow::Borrowed);
+        listing.record(Path::new(relative), dirs, || Ok(meta.size == 0))?;
+    }
+
+    if objects == 0 && !url.is_collection() {
         bail!(
-            "E_RBT_BRONZE_PARTIAL_LISTING: {} is in a subdirectory of scan_path {} that is not \
-             named key=value, and a listing skips it. Hint: point scan_path at the directory \
-             that holds the files, or set force_scan: true to read them all.",
-            file.display(),
-            path.display()
+            "E_RBT_BRONZE_SCAN_PATH_NOT_FOUND: bronze scan_path does not exist: {scan_path}. \
+             Hint: verify the lake path, or set on_missing: empty for optional artifact families."
         );
     }
-    if extensions.len() > 1 {
-        bail!(
-            "E_RBT_BRONZE_PARTIAL_LISTING: {} holds {} files with different extensions ({}), \
-             and one listing can read only one of them. Hint: set path_glob to select one \
-             kind, or force_scan: true to read them all.",
-            path.display(),
-            format,
-            extensions.into_iter().collect::<Vec<_>>().join(", ")
-        );
-    }
-    if extensions.is_empty() {
-        bail!(
-            "E_RBT_BRONZE_SCAN_EMPTY: no {} files (.{}) under {}. Hint: check scan_path and \
-             source_format, or set on_missing: empty for optional artifact families.",
-            format,
-            known.join(", ."),
-            path.display()
-        );
-    }
-    if matched == zero_byte {
-        bail!(
-            "E_RBT_BRONZE_SCAN_EMPTY: every {} file under {} is zero bytes ({} file(s)), so \
-             they have no schema and no rows. Hint: check that the files were written \
-             completely, or set on_missing: empty for optional artifact families.",
-            format,
-            path.display(),
-            matched
-        );
-    }
-    Ok(extensions.pop_first())
+    listing.finish()
 }
 
 /// True when `path` is a regular file of length 0.
@@ -1481,6 +1663,137 @@ SELECT ticker, price FROM {{{{ source('bronze', 'raw_trades') }}}}
         write_bronze(root, "hive/dt=2/a.jsonl", row)?;
         write_bronze(root, "hive/_log/0.jsonl", row)?;
         assert_eq!(count_rows(root, "jsonl", "hive", "").await?, 2);
+        Ok(())
+    }
+
+    async fn count_rows_in(
+        ctx: &SessionContext,
+        root: &Path,
+        format: &str,
+        scan_path: &str,
+        extra: &str,
+    ) -> Result<usize> {
+        let sql = format!(
+            "---\nsource_format: {format}\nscan_path: \"{scan_path}\"\n{extra}---\nSELECT * FROM {{{{ source('bronze', 'people') }}}}\n"
+        );
+        let mut dag = ModelDag::new();
+        dag.add_model("stg_people", &sql, Materialization::Table, "")?;
+        dag.build_graph()?;
+        let cfg = crate::core::project::RbtProjectConfig::default();
+        register_bronze_sources_for_dag(ctx, &dag, root, &mut HashSet::new(), &cfg).await?;
+        Ok(ctx.table("bronze.people").await?.count().await?)
+    }
+
+    /// Check one populated layout through a `file://` URI or a registered object store.
+    async fn assert_remote_listing_checks(
+        ctx: &SessionContext,
+        root: &Path,
+        base: &str,
+    ) -> Result<()> {
+        let optional = "on_missing: empty\ncolumns:\n  id: { dtype: int64 }\n";
+        let read = |format: &'static str, rel: &'static str, extra: &'static str| {
+            let scan = format!("{base}{rel}");
+            async move { count_rows_in(ctx, root, format, &scan, extra).await }
+        };
+
+        for (format, rel, code) in [
+            ("jsonl", "empty/", "E_RBT_BRONZE_SCAN_EMPTY"),
+            ("csv", "empty/", "E_RBT_BRONZE_SCAN_EMPTY"),
+            ("json", "empty/", "E_RBT_BRONZE_SCAN_EMPTY"),
+            ("parquet", "empty/", "E_RBT_BRONZE_SCAN_EMPTY"),
+            ("jsonl", "absent/", "E_RBT_BRONZE_SCAN_EMPTY"),
+            ("jsonl", "absent.jsonl", "E_RBT_BRONZE_SCAN_PATH_NOT_FOUND"),
+            ("jsonl", "zero/", "E_RBT_BRONZE_SCAN_EMPTY"),
+            ("jsonl", "zero/a.jsonl", "E_RBT_BRONZE_SCAN_EMPTY"),
+        ] {
+            let err = read(format, rel, "").await.unwrap_err();
+            assert!(format!("{err:#}").contains(code), "{format} {rel}: {err:#}");
+            assert_eq!(read(format, rel, optional).await?, 0, "{format} {rel}");
+        }
+
+        for rel in ["mixed/", "nested/", "dotted.jsonl"] {
+            for extra in ["", optional] {
+                let err = read("jsonl", rel, extra).await.unwrap_err();
+                assert!(
+                    format!("{err:#}").contains("E_RBT_BRONZE_PARTIAL_LISTING"),
+                    "{rel}: {err:#}"
+                );
+            }
+        }
+
+        assert_eq!(read("jsonl", "nd/", "").await?, 2);
+        assert_eq!(read("jsonl", "nd/a.ndjson", "").await?, 1);
+        assert_eq!(read("jsonl", "hive/", "").await?, 2);
+        assert_eq!(read("csv", "upper/", "").await?, 1);
+        assert_eq!(read("csv", "tsv/", "").await?, 1);
+        assert_eq!(read("parquet", "pq/", "").await?, 1);
+        Ok(())
+    }
+
+    fn remote_fixture() -> Result<Vec<(&'static str, Vec<u8>)>> {
+        let row = "{\"id\":1}\n";
+        let mut files: Vec<(&'static str, Vec<u8>)> = Vec::new();
+        for (name, body) in [
+            ("empty/notes.txt", "not bronze".to_string()),
+            ("zero/a.jsonl", String::new()),
+            ("mixed/a.jsonl", row.to_string()),
+            ("mixed/b.ndjson", row.to_string()),
+            ("nested/a.jsonl", row.to_string()),
+            ("nested/2024/b.jsonl", row.to_string()),
+            ("dotted.jsonl/a.jsonl", row.to_string()),
+            ("dotted.jsonl/2024/b.jsonl", row.to_string()),
+            ("nd/a.ndjson", row.to_string()),
+            ("nd/b.ndjson", row.to_string()),
+            ("hive/dt=1/a.jsonl", row.to_string()),
+            ("hive/dt=2/b.jsonl", String::new()),
+            ("hive/dt=2/c.jsonl", row.to_string()),
+            ("hive/_log/0.jsonl", row.to_string()),
+            ("upper/a.CSV", "id\n1\n".to_string()),
+            ("tsv/a.tsv", "id\tname\n1\tAnn\n".to_string()),
+        ] {
+            files.push((name, body.into_bytes()));
+        }
+        files.push(("pq/a.pq", one_row_parquet()?));
+        Ok(files)
+    }
+
+    #[tokio::test]
+    async fn file_uri_listings_apply_local_checks() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        for (name, body) in remote_fixture()? {
+            write_bronze(temp.path(), name, body)?;
+        }
+        let base = format!("file://{}/", temp.path().display());
+        assert_remote_listing_checks(&SessionContext::new(), temp.path(), &base).await
+    }
+
+    #[tokio::test]
+    async fn object_store_listings_apply_local_checks() -> Result<()> {
+        use datafusion::object_store::{
+            memory::InMemory, path::Path as ObjectPath, ObjectStoreExt,
+        };
+        let temp = tempfile::tempdir()?;
+        let store = Arc::new(InMemory::new());
+        for (name, body) in remote_fixture()? {
+            store.put(&ObjectPath::from(name), body.into()).await?;
+        }
+        let ctx = SessionContext::new();
+        let base = datafusion::datasource::listing::ListingTableUrl::parse("s3://bucket/")?;
+        ctx.register_object_store(base.get_url(), store);
+        assert_remote_listing_checks(&ctx, temp.path(), "s3://bucket/").await
+    }
+
+    #[tokio::test]
+    async fn remote_listing_without_object_store_fails_even_when_optional() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let ctx = SessionContext::new();
+        let optional = "on_missing: empty\ncolumns:\n  id: { dtype: int64 }\n";
+        for extra in ["", optional] {
+            let err = count_rows_in(&ctx, temp.path(), "jsonl", "s3://missing/d/", extra)
+                .await
+                .unwrap_err();
+            assert!(format!("{err:#}").contains("E_RBT_BRONZE_IO"), "{err:#}");
+        }
         Ok(())
     }
 }
