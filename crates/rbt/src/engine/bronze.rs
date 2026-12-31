@@ -970,6 +970,7 @@ async fn listing_table_provider(
             }
         }
         SourceFormat::Json => {
+            super::json_listing::validate_json_listing(ctx, path, extension).await?;
             let mut opts = JsonReadOptions::default().newline_delimited(false);
             if let Some(ext) = extension {
                 opts = opts.file_extension(ext);
@@ -1214,6 +1215,8 @@ mod tests {
     use super::*;
     use crate::core::dag::{Materialization, ModelDag, OutputFormat};
     use crate::core::frontmatter::StagingFrontmatter;
+
+    mod json_listing_tests;
 
     #[test]
     fn parquet_listing_preferred_without_injects() {
