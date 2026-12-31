@@ -350,7 +350,8 @@ pub struct ScanConfig {
     /// per-source bronze path fingerprint matches the sidecar (see bronze register cache).
     #[serde(default = "default_spill_dir")]
     pub spill_dir: String,
-    /// Reuse Arrow IPC (etc.) spill Parquet when bronze landings are unchanged.
+    /// Reuse Arrow IPC (etc.) spill Parquet when bronze landings and the scan settings that
+    /// determine the stored data are unchanged.
     ///
     /// Default **true**. Independent of `RunScope::skip_if_fingerprint_match` (which skips
     /// the **whole DAG**). With reuse on, a forced rematerialize of silver/gold still

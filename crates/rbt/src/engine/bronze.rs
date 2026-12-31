@@ -18,7 +18,7 @@
 //! ### Register reuse
 //!
 //! For spill paths, `scan.reuse_register` (default true) reuses the spill Parquet when
-//! the per-source bronze path fingerprint matches a sidecar — independent of DAG-level
+//! the per-source bronze path fingerprint and scan settings match a sidecar — independent of DAG-level
 //! `--skip-if-match` (which skips all materialize).
 //!
 //! [`BronzeTableProvider`] is intentionally thin: it delegates scan/schema to the
@@ -1056,7 +1056,8 @@ async fn scan_to_memtable(
 /// Stream Arrow IPC (etc.) file-by-file into a project spill Parquet, then DF-list it.
 ///
 /// When `scan.reuse_register` is true and a prior spill sidecar matches the current
-/// per-source path fingerprint, re-registers the existing spill without re-decoding.
+/// per-source path fingerprint and scan options, re-registers the existing spill without
+/// re-decoding.
 #[allow(clippy::too_many_arguments)]
 async fn scan_spill_to_listing(
     ctx: &SessionContext,
@@ -1099,10 +1100,11 @@ async fn scan_spill_to_listing(
     let spill_path = spill_root.join(safe);
     let sidecar_path = spill_register_sidecar_path(&spill_path);
     let source_fp = source_path_fingerprint(&scanner, &req)?;
+    let scan_options = spill_scan_options(&scanner, &req)?;
 
     if config.scan.reuse_register
         && spill_path.is_file()
-        && sidecar_matches(&sidecar_path, &source_fp)
+        && sidecar_matches(&sidecar_path, &source_fp, &scan_options)
     {
         tracing::info!(
             "Bronze {}.{} register reuse (spill cache hit) → {} fp={}",
@@ -1132,7 +1134,13 @@ async fn scan_spill_to_listing(
         stats.batches,
         spill_path.display()
     );
-    write_spill_register_sidecar(&sidecar_path, &source_fp, stats.rows, stats.batches)?;
+    write_spill_register_sidecar(
+        &sidecar_path,
+        &source_fp,
+        &scan_options,
+        stats.rows,
+        stats.batches,
+    )?;
 
     listing_table_provider(
         ctx,
@@ -1177,27 +1185,98 @@ fn source_path_fingerprint(scanner: &LakeScanner, req: &ScanRequest) -> Result<S
     Ok(format!("path_stat:fnv1a64:{h:016x}"))
 }
 
-fn sidecar_matches(sidecar: &Path, expected_fp: &str) -> bool {
+#[cfg(test)]
+#[path = "bronze/tests/spill_cache_tests.rs"]
+mod spill_cache_tests;
+
+/// Scan settings that change the contents of a spill without necessarily changing the
+/// selected source files. Those files, after partition and glob filters, are covered by
+/// [`source_path_fingerprint`]. The settings are stored as JSON so they compare exactly.
+fn spill_scan_options(scanner: &LakeScanner, req: &ScanRequest) -> Result<serde_json::Value> {
+    #[derive(serde::Serialize)]
+    struct SpillScanOptions<'a> {
+        paths: &'a [String],
+        toml_rows_key: Option<&'a str>,
+        partition_by: &'a [String],
+        inject_source_path: bool,
+        inject_ingest_seq: bool,
+        inject_source_mtime: bool,
+        file_order: &'static str,
+        custom_adapter: Option<&'a str>,
+        protobuf_max_payload_bytes: Option<u64>,
+    }
+
+    // Destructure every field so a new scan setting has to be considered here.
+    let ScanRequest {
+        project_dir: _,
+        scan_path: _,
+        format,
+        paths,
+        toml_rows_key,
+        partition_by,
+        require_partitions: _,
+        require_partitions_in: _,
+        path_glob: _,
+        inject_source_path,
+        inject_ingest_seq,
+        inject_source_mtime,
+        file_order,
+        custom_adapter,
+        host_registry: _,
+        roots: _,
+        protobuf_max_payload_bytes,
+        allow_empty: _,
+    } = req;
+
+    let paths = if paths.is_empty() {
+        &scanner.paths
+    } else {
+        paths
+    };
+    Ok(serde_json::to_value(SpillScanOptions {
+        paths,
+        toml_rows_key: toml_rows_key.as_deref(),
+        partition_by,
+        inject_source_path: *inject_source_path,
+        inject_ingest_seq: *inject_ingest_seq,
+        inject_source_mtime: *inject_source_mtime,
+        file_order: file_order.as_str(),
+        custom_adapter: custom_adapter.as_deref(),
+        protobuf_max_payload_bytes: (*format == SourceFormat::Protobuf)
+            .then_some(*protobuf_max_payload_bytes),
+    })?)
+}
+
+fn sidecar_matches(
+    sidecar: &Path,
+    expected_fp: &str,
+    expected_options: &serde_json::Value,
+) -> bool {
     let Ok(raw) = std::fs::read_to_string(sidecar) else {
         return false;
     };
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
         return false;
     };
+    // A sidecar written before scan options were recorded has no `scan_options`, so it
+    // cannot show which settings produced its spill and is rebuilt.
     v.get("fingerprint")
         .and_then(|x| x.as_str())
         .map(|fp| fp == expected_fp)
         .unwrap_or(false)
+        && v.get("scan_options") == Some(expected_options)
 }
 
 fn write_spill_register_sidecar(
     sidecar: &Path,
     fingerprint: &str,
+    scan_options: &serde_json::Value,
     rows: usize,
     batches: usize,
 ) -> Result<()> {
     let body = serde_json::json!({
         "fingerprint": fingerprint,
+        "scan_options": scan_options,
         "rows": rows,
         "batches": batches,
         "schema_version": 1,
