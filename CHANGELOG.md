@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Minimum Rust version** — `rust-version` now declares 1.94 instead of 1.85.
+  The locked `iceberg`, `iceberg-datafusion`, and `fastnum` dependencies require Rust 1.94,
+  and the workspace builds with Rust 1.94.0.
+
 ## [0.13.1] — 2026-12-30
 
 Bronze listing and JSON correctness, fail-closed frontmatter, and faster `keyed_upsert`.
