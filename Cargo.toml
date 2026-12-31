@@ -20,7 +20,7 @@ repository = "https://github.com/shan-alexander/rbt"
 homepage = "https://github.com/shan-alexander/rbt"
 keywords = ["dbt", "datafusion", "iceberg", "parquet", "etl"]
 categories = ["database", "command-line-utilities"]
-rust-version = "1.85"
+rust-version = "1.94"
 
 [workspace.dependencies]
 tokio = { version = "1.38", features = ["full"] }

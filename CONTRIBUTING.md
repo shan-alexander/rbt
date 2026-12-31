@@ -114,7 +114,7 @@ Legacy dirs under `crates/rbt-*` (if present) are **not** workspace members — 
 
 ### Prerequisites
 
-- Rust via [rustup](https://rustup.rs/); see `rust-toolchain.toml`.
+- Rust 1.94 or newer via [rustup](https://rustup.rs/); see `rust-toolchain.toml`.
 - If host has mismatched `cargo` / `rustc` (e.g. Nix + rustup), fix that before filing build bugs.
 
 ### Build and test

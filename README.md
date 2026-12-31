@@ -51,7 +51,7 @@ cargo build -p rbt-datalake --release
 # binary: ./target/release/rbt
 ```
 
-Requires a matching `rustc`/`cargo` pair (see `rust-toolchain.toml`).
+Requires Rust 1.94 or newer and a matching `rustc`/`cargo` pair (see `rust-toolchain.toml`).
 
 > **crates.io notes**
 >
